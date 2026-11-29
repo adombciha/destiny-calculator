@@ -1,6 +1,6 @@
 # Destiny Calculator
 
-本機 Streamlit 命盤工具。輸入一次出生資料後，可查看紫微斗數、八字、西洋占星、印度占星、七政四餘與河洛理數。介面提供運限時間軸、原有三種 SVG 命盤和各系統的 JSON 報告。
+本機 Streamlit 命盤工具。輸入一次出生資料後，可查看紫微斗數、八字、西洋占星、印度占星、七政四餘與河洛理數，以及九星氣學、宿曜、瑪雅曆、生日小卡與稱骨等生日系統。介面提供運限時間軸、原有三種 SVG 命盤和各系統的 JSON 報告。
 
 ## 本機 GUI
 
@@ -24,6 +24,7 @@ uv pip install --python .venv/bin/python -e '.[ui,western]'
 - **印度占星**顯示 Lahiri D1、D9、D10、月宿與 Vimshottari 的三層運限。
 - **七政四餘**顯示十一曜、命宮、宿度、十干化曜與童限、大限、小限及生日行度。
 - **河洛理數**顯示先後天卦、元堂、大運爻和流年卦爻。
+- **生日系統**分頁收錄九星氣學本命星與月命星、宿曜本命宿與三九秘法、瑪雅曆傳統曆與 Dreamspell、生日小卡（生命靈數、塔羅生日牌、緬甸 Mahabote）與稱骨骨重。只輸出排盤結果，不附解讀文字。
 - **運限時間軸**用同一段日期比較上述四套運限。可直接跳到指定日期，並查看當期及完整區段。「多年瀏覽與 JSON 匯出範圍」控制回溯與預測年數。
 
 每個系統可下載單盤 JSON。紫微、八字與西洋本命另提供 SVG。「下載合併 JSON 報告」包含所有可用命盤及個別計算錯誤。「清除資料與結果」清除本次連線的輸入與結果。出生資料預設僅暫存於本機記憶體，下載的 SVG 與 JSON 含出生資訊。
@@ -200,6 +201,14 @@ report_json = export_report_json((bazi, ziwei, western))
 - **印度占星**採 Lahiri、地心、平均羅喉與整宮。Vimshottari 依月亮宿內黃經弧長算出生餘運，每年 365.2425 日，涵蓋出生後 120 個固定年。 [分盤與大運算例](https://www.vedicastrologer.org/articles/vedic_astro_textbook.pdf)
 - **七政四餘**使用 Swiss Ephemeris 七曜、平均月交點和平均月球遠地點。紫炁採明代躔度為錨點與 10,228 日週期。二十八宿採《新法曆書》1628 年固定黃道宿界。命宮用當地視太陽時支，十干化曜用 UTC+8 立春年干。童限與百六大限用等寬宮位換算，行度輸出各生日的快照。採用當日距星、不同交點或古制不等宮的排盤會出現差異。 [黃道宿度表](https://zh.wikisource.org/zh-hant/欽定古今圖書集成/曆象彙編/曆法典/第053卷) · [《張果星宗》影印](https://zh.wikisource.org/wiki/Index:Gujin_Tushu_Jicheng,_Volume_468_(1700-1725).djvu) · [紫炁推算考證](https://faculty.ustc.edu.cn/niuweixing/en/lwcg/64060/content/20711.htm)
 - **河洛理數**採 1929 年文明書局本。以現有八字四柱起卦、按農曆正月初一換流年，先天與後天各走六爻。農曆閏月沿用原月序。 [《河洛理數》卷一](https://www.shidianguji.com/zh/book/NA09030/chapter/1m8od60nhc1me)
+
+## 生日系統規則
+
+- **九星氣學**以八字年柱、月柱的立春與十二節交接時刻換年換月，1990 年為一白。
+- **宿曜**依出生地民用日期換算中國農曆，用《宿曜經》各月朔日宿加日數推本命宿（二十七宿，不含牛宿），閏月沿用同號月。日本宿曜網站採日本舊曆，少數日期會差一宿，例如 2012-05-01。 [國立天文台暦Wiki](https://eco.mtk.nao.ac.jp/koyomi/wiki/C6F3BDBDC8ACBDC9.html)
+- **瑪雅曆**同時輸出傳統曆（GMT 584283，含長紀曆與 Haab）與 Dreamspell（1987-07-26 為 Kin 34，2/29 不計，當日出生沿用 2/28）。
+- **生日小卡**：生命靈數採 Decoz 月日年分別化約法並保留 11／22／33；塔羅生日牌採 Mary K. Greer 算法，22 為 0 號愚者；Mahabote 依 yan9a 緬曆演算法，新年為 atat 日次日，週三 12:00（含）後出生以羅睺為出生星。 [yan9a/mcal](https://github.com/yan9a/mcal)
+- **稱骨**需出生時辰。依農曆正月初一換年，23:00 後算次日子時；閏月十五日前依本月、十六日起依次月稱重。骨重表取多數來源讀法（癸亥六錢、二十日一兩五錢）。
 
 `calculate_jyotish(birth, ephemeris_path=...)`、`calculate_qizheng(birth, ephemeris_path=...)` 與 `calculate_heluo(birth)` 回傳本命及運限資料。`calculate_western_timing(western_chart, through=...)` 以已算好的西洋本命盤產生時間主星。
 
