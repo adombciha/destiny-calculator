@@ -228,11 +228,9 @@ def _flow_periods(
 def _flow_bounds(
     chart: ZiweiChart, years: tuple[int, int]
 ) -> tuple[datetime, datetime, datetime, datetime]:
-    if len(years) != 2 or any(
-        type(value) is not int or not 0 <= value <= MAX_FLOW_YEARS for value in years
-    ):
-        raise ValueError(f"Ziwei forecast needs two whole year counts between 0 and {MAX_FLOW_YEARS}.")
-    before, after = years
+    before, after = time_utils.validate_flow_years(
+        years, f"Ziwei forecast needs two whole year counts between 0 and {MAX_FLOW_YEARS}."
+    )
     query = chart.query_datetime
     zone = query.tzinfo
     requested_start = time_utils.shift_local_years(query, -before)

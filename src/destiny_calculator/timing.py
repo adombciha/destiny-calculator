@@ -3,7 +3,7 @@
 from dataclasses import dataclass
 from datetime import UTC, datetime
 
-from .time_utils import MAX_FLOW_YEARS, shift_local_years
+from .time_utils import MAX_FLOW_YEARS, shift_local_years, validate_flow_years
 
 
 @dataclass(frozen=True, slots=True)
@@ -26,13 +26,10 @@ class TimingWindow:
 def timing_bounds(query: datetime, years: tuple[int, int]) -> tuple[datetime, datetime]:
     if not isinstance(query, datetime) or query.utcoffset() is None:
         raise ValueError("Timing query must include a timezone.")
-    if (
-        not isinstance(years, (tuple, list))
-        or len(years) != 2
-        or any(type(year) is not int or not 0 <= year <= MAX_FLOW_YEARS for year in years)
-    ):
-        raise ValueError(f"Timing years must be two integers between 0 and {MAX_FLOW_YEARS}.")
-    return shift_local_years(query, -years[0]), shift_local_years(query, years[1])
+    before, after = validate_flow_years(
+        years, f"Timing years must be two integers between 0 and {MAX_FLOW_YEARS}."
+    )
+    return shift_local_years(query, -before), shift_local_years(query, after)
 
 
 def timing_window(
