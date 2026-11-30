@@ -8,7 +8,7 @@ from lunar_python import Lunar, Solar
 from lunar_python.util import LunarUtil
 
 from .models import BirthData
-from .time_utils import MAX_FLOW_YEARS, shift_local_years
+from .time_utils import MAX_FLOW_YEARS, shift_local_years, validate_flow_years
 
 CALENDAR_TIMEZONE = timezone(timedelta(hours=8))
 TRADITIONAL = str.maketrans({"财": "財", "伤": "傷", "杀": "殺"})
@@ -105,11 +105,9 @@ def _flow_month(query: datetime, lunar: Lunar, day_stem: str) -> BaziPeriod:
 def _flow_forecast(
     chart: BaziChart, years: tuple[int, int]
 ) -> dict[str, datetime | list[BaziPeriod]]:
-    if not isinstance(years, (tuple, list)) or len(years) != 2 or any(
-        type(value) is not int or not 0 <= value <= MAX_FLOW_YEARS for value in years
-    ):
-        raise ValueError(f"BaZi forecast needs two whole year counts between 0 and {MAX_FLOW_YEARS}.")
-    before, after = years
+    before, after = validate_flow_years(
+        years, f"BaZi forecast needs two whole year counts between 0 and {MAX_FLOW_YEARS}."
+    )
     query = chart.query_datetime
     zone = query.tzinfo
     requested_start = shift_local_years(query, -before)
