@@ -5,10 +5,12 @@ from datetime import datetime, timedelta
 from itertools import pairwise
 from math import nextafter
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 from destiny_calculator import BirthData, BirthPlace, get_city
 from destiny_calculator.qizheng import (
     _MANSION_SPANS,
+    _age_month_boundary,
     _mansion,
     _ming_longitude,
     _palace,
@@ -88,6 +90,25 @@ class QizhengRuleTests(unittest.TestCase):
         self.assertEqual(annual[5].starts_at.isoformat(), "2104-08-16T04:00:00+08:00")
         self.assertEqual(annual[5].year_ganzhi, "甲子")
         self.assertIsNotNone(annual[5].directed_longitude)
+
+    def test_age_month_boundary_clamps_month_end_and_rolls_over_december(self):
+        tz = ZoneInfo("Asia/Taipei")
+        january_end = datetime(2001, 1, 31, 8, tzinfo=tz)
+        december = datetime(2000, 12, 15, 8, tzinfo=tz)
+        # A non-whole-year shift landing in the DST gap is normalized.
+        before_gap = datetime(2024, 2, 10, 2, 30, tzinfo=ZoneInfo("America/New_York"))
+        for birth, months, expected in (
+            (january_end, 1, "2001-02-28T08:00:00+08:00"),
+            (january_end, 11, "2001-12-31T08:00:00+08:00"),
+            (january_end, 12, "2002-01-31T08:00:00+08:00"),
+            (january_end, 13, "2002-02-28T08:00:00+08:00"),
+            (january_end, 25, "2003-02-28T08:00:00+08:00"),
+            (december, 1, "2001-01-15T08:00:00+08:00"),
+            (before_gap, 1, "2024-03-10T03:30:00-04:00"),
+        ):
+            with self.subTest(birth=birth, months=months):
+                self.assertEqual(_age_month_boundary(birth, months).isoformat(), expected)
+        self.assertEqual(_age_month_boundary(december, 0), december)
 
 
 @unittest.skipUnless(HAS_WESTERN, "Install the western extra and pinned ephemeris data.")
