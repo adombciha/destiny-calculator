@@ -5,6 +5,7 @@ from pathlib import Path
 
 from destiny_calculator import BirthData, BirthPlace, calculate_western, get_city
 from destiny_calculator.timing import timing_window
+from destiny_calculator.western import SIGNS
 from destiny_calculator.western_timing import (
     _firdaria,
     _profections,
@@ -84,3 +85,40 @@ class WesternTimingTests(unittest.TestCase):
         timing = calculate_western_timing(chart, through=self.through)
         self.assertIsNone(timing.ascendant)
         self.assertEqual({p.method for p in timing.periods}, {"firdaria"})
+
+    def test_rejects_non_chart(self):
+        with self.assertRaisesRegex(ValueError, "WesternChart"):
+            calculate_western_timing(object(), through=self.through)
+
+    @unittest.skipUnless(HAS_WESTERN, "Install Swiss Ephemeris and data.")
+    def test_near_polar_birth_falls_back_to_whole_sign_ascendant(self):
+        import swisseph as swe
+
+        place = BirthPlace("Polar test", 89, 0, "UTC")
+        chart = calculate_western(
+            BirthData(datetime(2000, 8, 16, 4), place, "female"), ephemeris_path=EPHEMERIS
+        )
+        self.assertEqual(chart.house_status, "unavailable")
+        self.assertIsNone(chart.ascendant)
+        with self.assertRaisesRegex(ValueError, "timezone"):
+            calculate_western_timing(chart, through=datetime(2090, 1, 1))
+
+        timing = calculate_western_timing(chart, through=self.through)
+
+        self.assertIsNotNone(timing.ascendant)
+        expected = swe.houses(chart.jd_ut1, 89, 0, b"W")[1][0] % 360
+        # Signed difference stays near zero across the 0/360 wrap.
+        self.assertAlmostEqual((timing.ascendant - expected + 180) % 360 - 180, 0)
+        self.assertEqual(
+            {p.method for p in timing.periods},
+            {"firdaria", "annual_profections", "releasing_fortune", "releasing_spirit"},
+        )
+        sun, moon = chart.planets[:2]
+        difference = moon.longitude - sun.longitude
+        arc = difference if timing.sect == "day" else -difference
+        for lot, sign_arc in ((timing.lot_of_fortune, arc), (timing.lot_of_spirit, -arc)):
+            error = (lot - timing.ascendant - sign_arc + 180) % 360 - 180
+            self.assertAlmostEqual(error, 0)
+        self.assertIsNotNone(timing.spirit_start_sign)
+        first = next(p for p in timing.periods if p.method == "annual_profections")
+        self.assertEqual((first.house, first.sign), (1, SIGNS[int(timing.ascendant // 30)]))
