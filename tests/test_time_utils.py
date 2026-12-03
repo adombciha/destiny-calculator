@@ -1,5 +1,6 @@
 import unittest
 from datetime import UTC, datetime
+from zoneinfo import ZoneInfo
 
 from destiny_calculator import (
     BirthData,
@@ -8,8 +9,11 @@ from destiny_calculator import (
     export_chart_json,
     get_city,
 )
-from destiny_calculator.time_utils import MAX_FLOW_YEARS, validate_flow_years
+from destiny_calculator.time_utils import MAX_FLOW_YEARS, shift_local_years, validate_flow_years
 from destiny_calculator.timing import timing_bounds
+
+TP = ZoneInfo("Asia/Taipei")
+NY = ZoneInfo("America/New_York")
 
 
 KEYED_YEARS = {}
@@ -58,6 +62,49 @@ class FlowYearsTests(unittest.TestCase):
                     export_chart_json(chart, bazi_years=years)
                 with self.assertRaises(ValueError):
                     timing_bounds(self.query.replace(tzinfo=UTC), years)
+
+class ShiftLocalYearsTests(unittest.TestCase):
+    def test_zero_shift_returns_the_same_instant_including_fold(self):
+        ambiguous = datetime(2023, 11, 5, 1, 30, tzinfo=NY, fold=1)
+        result = shift_local_years(ambiguous, 0)
+        self.assertIs(result, ambiguous)
+        self.assertEqual(result.fold, 1)
+
+    def test_leap_day_clamps_to_february_28_in_common_years_and_keeps_it_in_leap_years(self):
+        leap_day = datetime(2000, 2, 29, 12, tzinfo=TP)
+        for years, expected in (
+            (1, "2001-02-28T12:00:00+08:00"),
+            (4, "2004-02-29T12:00:00+08:00"),
+            (-1, "1999-02-28T12:00:00+08:00"),
+        ):
+            with self.subTest(years=years):
+                self.assertEqual(shift_local_years(leap_day, years).isoformat(), expected)
+
+    def test_local_time_skipped_by_dst_moves_forward_to_a_real_instant(self):
+        result = shift_local_years(datetime(2023, 3, 10, 2, 30, tzinfo=NY), 1)
+        self.assertEqual(result.isoformat(), "2024-03-10T03:30:00-04:00")
+        round_trip = result.astimezone(UTC).astimezone(NY)
+        self.assertEqual(round_trip.replace(tzinfo=None), result.replace(tzinfo=None))
+
+    def test_repeated_local_time_resolves_to_first_occurrence(self):
+        result = shift_local_years(datetime(2023, 11, 3, 1, 30, tzinfo=NY), 1)
+        self.assertEqual(result.isoformat(), "2024-11-03T01:30:00-04:00")
+        self.assertEqual(result.fold, 0)
+        second = datetime(2023, 11, 5, 1, 30, tzinfo=NY, fold=1)
+        shifted = shift_local_years(second, 1)
+        self.assertEqual(shifted.isoformat(), "2024-11-05T01:30:00-05:00")
+        self.assertEqual(shifted.fold, 0)
+
+    def test_negative_and_positive_shifts_keep_wall_clock_and_zone(self):
+        source = datetime(1990, 7, 1, 23, 59, tzinfo=TP)
+        for years, year in ((-10, 1980), (50, 2040)):
+            with self.subTest(years=years):
+                result = shift_local_years(source, years)
+                self.assertEqual(
+                    (result.year, result.month, result.day, result.hour, result.minute),
+                    (year, 7, 1, 23, 59),
+                )
+                self.assertIs(result.tzinfo, TP)
 
 
 if __name__ == "__main__":
