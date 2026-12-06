@@ -11,3 +11,4 @@
 ### Tests
 
 - 新增 `tests/test_packaging.py`：檢查 `tests/fixtures/` 內每個檔案都被 `MANIFEST.in` 涵蓋、私人與大型檔案未被納入，並確認 wheel 的 `package-data` 仍為 `data/*.json`。測試不連網，只用標準庫。
+- 新增 `tests/test_readme.py`：執行 `README.md` 內每個 ```python 區塊，把實際輸出與各 `print(...)` 下一行的 `# ` 註解逐行比對。README 的範例數字與引擎不一致時，測試會失敗。西洋範例在缺少 `swisseph` 或 `data/ephemeris/` 星曆檔時只跳過該區塊，其餘區塊照常執行。測試不連網、不寫檔（#6）。
