@@ -7,6 +7,8 @@ from unittest.mock import patch
 from destiny_calculator import BirthData, BirthPlace, calculate_bazi, calculate_ziwei, get_city
 
 
+# Birthday systems need no ephemeris, so they stay available when western data is missing.
+BIRTHDAY = {"ninestar": "九星氣學", "xiuyao": "宿曜", "tzolkin": "瑪雅曆", "birthday_card": "生日小卡", "chenggu": "稱骨（需時辰）"}
 HAS_UI = importlib.util.find_spec("streamlit") is not None
 HAS_WESTERN = (
     importlib.util.find_spec("swisseph") is not None
@@ -51,7 +53,7 @@ class AppTests(unittest.TestCase):
             app = self.submit(self.new_app())
         self.assertFalse(app.exception)
         self.assertTrue(any("draw failed" in warning.value for warning in app.warning))
-        bazi_tab = app.tabs[1]
+        bazi_tab = next(tab for tab in app.tabs if tab.label == "八字")
         self.assertEqual(len(bazi_tab.get("dataframe")), 2)
         self.assertEqual(
             [button.proto.label for button in bazi_tab.get("download_button")],
@@ -197,12 +199,23 @@ class AppTests(unittest.TestCase):
                 self.assertEqual(actual_query.astimezone(UTC), expected.astimezone(UTC))
 
     @unittest.skipUnless(HAS_WESTERN, "Install western dependencies and ephemeris.")
+    def test_inner_tab_selection_survives_month_navigation(self):
+        app = self.submit(self.new_app())
+        app.session_state["hour_tabs"] = "八字"
+        app.run()
+        app.button(key="bazi_next").click().run()
+        self.assertFalse(app.exception)
+        self.assertEqual(app.session_state["hour_tabs"], "八字")
+
     def test_six_charts_and_western_natal_stays_fixed_on_month_navigation(self):
         app = self.submit(self.new_app())
-        self.assertEqual(set(app.session_state["report"][2]), {"bazi", "ziwei", "western", "jyotish", "qizheng", "heluo"})
+        self.assertEqual(
+            set(app.session_state["report"][2]),
+            {"bazi", "ziwei", "western", "jyotish", "qizheng", "heluo", *BIRTHDAY},
+        )
         natal = app.session_state["report"][2]["western"]
         self.assertTrue(app.tabs[-1].get("vega_lite_chart"))
-        for label in ("西洋占星", "印度占星", "七政四餘", "河洛理數"):
+        for label in ("西洋占星", "印度占星", "七政四餘", "河洛理數", *BIRTHDAY.values()):
             self.assertTrue(next(tab for tab in app.tabs if tab.label == label).get("download_button"))
         app.button(key="bazi_next").click().run()
         self.assertEqual(app.session_state["report"][2]["western"], natal)
@@ -221,7 +234,7 @@ class AppTests(unittest.TestCase):
             side_effect=ValueError("missing ephemeris"),
         ):
             app = self.submit(self.new_app())
-        self.assertEqual(set(app.session_state["report"][2]), {"bazi", "ziwei", "heluo"})
+        self.assertEqual(set(app.session_state["report"][2]), {"bazi", "ziwei", "heluo", *BIRTHDAY})
         self.assertEqual(set(app.session_state["report"][3]), {"western", "jyotish", "qizheng"})
         self.assertTrue(app.warning)
         self.assertFalse(app.exception)

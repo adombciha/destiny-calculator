@@ -6,22 +6,29 @@ from dataclasses import fields, is_dataclass
 from datetime import UTC, datetime
 
 from .bazi import BaziChart
+from .birthday_card import BirthdayCardChart
+from .chenggu import ChengguChart
 from .bazi import _flow_forecast as _bazi_flow_forecast
 from .heluo import HeluoChart
 from .jyotish import JyotishChart
+from .ninestar import NineStarChart
 from .qizheng import QizhengChart
 from .time_utils import DEFAULT_FLOW_YEARS
+from .tzolkin import TzolkinChart
 from .timing import timing_bounds, timing_window
 from .western import WesternChart
 from .western_timing import calculate_western_timing
+from .xiuyao import XiuyaoChart
 from .ziwei import ZiweiChart
 from .ziwei import _flow_forecast as _ziwei_flow_forecast
 
 
-Chart = BaziChart | ZiweiChart | WesternChart | JyotishChart | QizhengChart | HeluoChart
+Chart = BaziChart | ZiweiChart | WesternChart | JyotishChart | QizhengChart | HeluoChart | NineStarChart | BirthdayCardChart | TzolkinChart | ChengguChart | XiuyaoChart
 _SYSTEMS = {
     BaziChart: "bazi", ZiweiChart: "ziwei", WesternChart: "western",
     JyotishChart: "jyotish", QizhengChart: "qizheng", HeluoChart: "heluo",
+    NineStarChart: "ninestar", BirthdayCardChart: "birthday_card",
+    TzolkinChart: "tzolkin", ChengguChart: "chenggu", XiuyaoChart: "xiuyao",
 }
 
 
@@ -109,7 +116,7 @@ def export_report_json(
                         **{f.name: _value(getattr(timing, f.name)) for f in fields(timing) if f.name != "periods"},
                         **_value(timing_window(timing.periods, query, years)),
                     }
-        else:
+        elif hasattr(chart, "periods"):
             data["timing"] = _value(timing_window(chart.periods, query, years))
         results[name] = {"status": status, "data": data}
     for name in errors:
