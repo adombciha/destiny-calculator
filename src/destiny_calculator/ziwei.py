@@ -79,6 +79,7 @@ class ZiweiChart:
     birth: BirthData
     lunar_date: str
     soul: str
+    soul_by_palace: str
     body: str
     five_elements_class: str
     zi_dou: str
@@ -359,6 +360,7 @@ def calculate_ziwei(
         birth=birth,
         lunar_date=natal.lunar_date.translate(TRADITIONAL),
         soul=soul,
+        soul_by_palace=natal.soul,  # izthon default: from the Ming palace branch
         body=natal.body,
         five_elements_class=natal.five_elements_class,
         zi_dou=BRANCHES[
