@@ -5,6 +5,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from destiny_calculator import BirthData, BirthPlace, calculate_bazi, calculate_ziwei, get_city
+from destiny_calculator.bazi import BaziRelation
 
 
 # Birthday systems need no ephemeris, so they stay available when western data is missing.
@@ -17,6 +18,7 @@ HAS_WESTERN = (
 if HAS_UI:
     from streamlit.testing.v1 import AppTest
     from app import _set_timeline_day, adjacent_month_query
+    from app_ui.classic import bazi_relation_sections, format_bazi_relation
 
 
 @unittest.skipUnless(HAS_UI, "Install the ui extra to run interface tests.")
@@ -238,3 +240,69 @@ class AppTests(unittest.TestCase):
         self.assertEqual(set(app.session_state["report"][3]), {"western", "jyotish", "qizheng"})
         self.assertTrue(app.warning)
         self.assertFalse(app.exception)
+
+    def test_bazi_relation_formatting_and_sections(self):
+        self.assertEqual(
+            format_bazi_relation(BaziRelation("六沖", ("年支", "日支"), ("子", "午"))),
+            "年支子 — 日支午：六沖",
+        )
+        self.assertEqual(
+            format_bazi_relation(BaziRelation("三合局", ("年支", "月支", "日支"), ("申", "子", "辰"))),
+            "年支申 — 月支子 — 日支辰：三合局",
+        )
+
+        birth = BirthData(datetime(2000, 8, 16, 4), get_city("臺北"), "female")
+        chart = calculate_bazi(birth, datetime(2026, 10, 28, 12))
+        sections = dict(bazi_relation_sections(chart))
+        self.assertEqual(
+            list(sections),
+            ["本命四柱", "大運（辛巳）", "流年（丙午）", "流月（戊戌）"],
+        )
+        self.assertIn("月支申 — 時支寅：六沖", sections["本命四柱"])
+        self.assertIn("時支寅 — 大運支巳：相刑", sections["大運（辛巳）"])
+        self.assertIn("時支寅 — 大運支巳：六害", sections["大運（辛巳）"])
+        self.assertIn("日支午 — 流年支午：相刑", sections["流年（丙午）"])
+        self.assertIn("日支午 — 時支寅 — 流月支戌：三合局", sections["流月（戊戌）"])
+
+        # Queries before luck starts have current_luck=None and must skip the luck section.
+        pre_luck = calculate_bazi(birth, datetime(2001, 1, 1, 12))
+        self.assertIsNone(pre_luck.current_luck)
+        pre_titles = [title for title, _ in bazi_relation_sections(pre_luck)]
+        self.assertIn("本命四柱", pre_titles)
+        self.assertFalse(any(title.startswith("大運") for title in pre_titles))
+
+    def test_bazi_tab_renders_relations_one_per_line(self):
+        app = self.new_app()
+        app.checkbox(key="use_now").uncheck().run()
+        app.date_input(key="query_date").set_value(date(2026, 10, 28))
+        app.time_input(key="query_time").set_value(time(12, 0, 0))
+        self.submit(app)
+        self.assertFalse(app.exception)
+
+        chart = app.session_state["report"][2]["bazi"]
+        bazi_tab = next(tab for tab in app.tabs if tab.label == "八字")
+        self.assertIn("合沖刑害", [item.value for item in bazi_tab.subheader])
+        rendered = [item.value for item in bazi_tab.markdown]
+        for title, lines in bazi_relation_sections(chart):
+            self.assertIn(f"**{title}**", rendered)
+            for line in lines:
+                self.assertIn(line, rendered)
+        self.assertIn("月支申 — 時支寅：六沖", rendered)
+        self.assertIn("日支午 — 流年支午：相刑", rendered)
+        self.assertIn("日支午 — 時支寅 — 流月支戌：三合局", rendered)
+
+    def test_bazi_tab_skips_luck_relations_before_luck_starts(self):
+        app = self.new_app()
+        app.checkbox(key="use_now").uncheck().run()
+        app.date_input(key="query_date").set_value(date(2001, 1, 1))
+        app.time_input(key="query_time").set_value(time(12, 0, 0))
+        self.submit(app)
+        self.assertFalse(app.exception)
+
+        chart = app.session_state["report"][2]["bazi"]
+        self.assertIsNone(chart.current_luck)
+        bazi_tab = next(tab for tab in app.tabs if tab.label == "八字")
+        rendered = [item.value for item in bazi_tab.markdown]
+        self.assertIn("合沖刑害", [item.value for item in bazi_tab.subheader])
+        self.assertIn("**本命四柱**", rendered)
+        self.assertFalse(any(line.startswith("**大運") for line in rendered))

@@ -1,8 +1,9 @@
 import importlib.util
 import json
 import unittest
-from dataclasses import replace
+from dataclasses import fields, is_dataclass, replace
 from datetime import UTC, datetime, timedelta
+from enum import Enum
 from pathlib import Path
 
 from destiny_calculator import (
@@ -267,3 +268,115 @@ class ExportTests(unittest.TestCase):
         invalid = replace(self.bazi, year=replace(self.bazi.year, elements=(float("nan"), "土")))
         with self.assertRaises(ValueError):
             export_chart_json(invalid)
+
+    @staticmethod
+    def _as_json_data(value):
+        if isinstance(value, Enum):
+            return value.value
+        if is_dataclass(value) and not isinstance(value, type):
+            return {f.name: ExportTests._as_json_data(getattr(value, f.name)) for f in fields(value)}
+        if isinstance(value, (tuple, list)):
+            return [ExportTests._as_json_data(item) for item in value]
+        if isinstance(value, dict):
+            return {key: ExportTests._as_json_data(item) for key, item in value.items()}
+        return value
+
+    @staticmethod
+    def _relation_field_name(obj) -> str:
+        if hasattr(obj, "relations"):
+            return "relations"
+        known = {
+            "birth", "query_datetime", "year", "month", "day", "hour",
+            "luck_forward", "luck_start_offset", "luck_starts_at", "luck_periods",
+            "current_luck", "flow_year", "flow_month", "engine_version", "rules_version",
+            "pillar", "starts_at", "ends_at",
+        }
+        extra = [f.name for f in fields(obj) if f.name not in known]
+        if len(extra) == 1:
+            return extra[0]
+        raise AssertionError(f"Expected a relation field on {type(obj).__name__}, found extras: {extra}")
+
+    def test_bazi_relations_exported_in_single_and_combined_reports(self):
+        stamp = datetime(2026, 10, 28, tzinfo=UTC)
+        single_raw = export_chart_json(self.bazi)
+        combined_raw = export_report_json((self.bazi, self.ziwei), generated_at=stamp)
+        single = json.loads(single_raw)
+        combined = json.loads(combined_raw)
+        chart_field = self._relation_field_name(self.bazi)
+        period_field = self._relation_field_name(self.bazi.flow_year)
+        expected_natal = self._as_json_data(getattr(self.bazi, chart_field))
+        self.assertIsInstance(expected_natal, list)
+        self.assertTrue(expected_natal)
+
+        for raw, report in ((single_raw, single), (combined_raw, combined)):
+            self.assertEqual(report["schema_version"], "destiny-report-v1")
+            self.assertEqual(report["results"]["bazi"]["status"], "ok")
+            bazi = report["results"]["bazi"]["data"]
+            self.assertEqual(bazi[chart_field], expected_natal)
+            for value in expected_natal[0].values():
+                if isinstance(value, str) and value:
+                    self.assertIn(value, raw)
+            for period_key in ("current_luck", "flow_year", "flow_month"):
+                expected_period = self._as_json_data(
+                    getattr(getattr(self.bazi, period_key), period_field)
+                )
+                self.assertIsInstance(bazi[period_key][period_field], list)
+                self.assertTrue(expected_period)
+                self.assertEqual(bazi[period_key][period_field], expected_period)
+            forecast = bazi["flow_forecast"]
+            for forecast_key, period_key in (
+                ("luck_periods", "current_luck"),
+                ("years", "flow_year"),
+                ("months", "flow_month"),
+            ):
+                self.assertEqual(
+                    forecast[forecast_key][0][period_field],
+                    bazi[period_key][period_field],
+                )
+
+        self.assertEqual(
+            single["results"]["bazi"]["data"][chart_field],
+            combined["results"]["bazi"]["data"][chart_field],
+        )
+        for period_key in ("current_luck", "flow_year", "flow_month"):
+            self.assertEqual(
+                single["results"]["bazi"]["data"][period_key][period_field],
+                combined["results"]["bazi"]["data"][period_key][period_field],
+            )
+
+    def test_bazi_relations_export_handles_none_current_luck(self):
+        query = datetime(2001, 1, 1, 12)
+        pre_luck_bazi = calculate_bazi(self.birth, query)
+        pre_luck_ziwei = calculate_ziwei(self.birth, query)
+        self.assertIsNone(pre_luck_bazi.current_luck)
+        chart_field = self._relation_field_name(pre_luck_bazi)
+        period_field = self._relation_field_name(pre_luck_bazi.flow_year)
+
+        for raw in (
+            export_chart_json(pre_luck_bazi),
+            export_report_json((pre_luck_bazi, pre_luck_ziwei)),
+        ):
+            report = json.loads(raw)
+            bazi = report["results"]["bazi"]["data"]
+            self.assertIsNone(bazi["current_luck"])
+            self.assertEqual(
+                bazi[chart_field],
+                self._as_json_data(getattr(pre_luck_bazi, chart_field)),
+            )
+            self.assertEqual(
+                bazi["flow_year"][period_field],
+                self._as_json_data(getattr(pre_luck_bazi.flow_year, period_field)),
+            )
+            self.assertEqual(
+                bazi["flow_month"][period_field],
+                self._as_json_data(getattr(pre_luck_bazi.flow_month, period_field)),
+            )
+            forecast = bazi["flow_forecast"]
+            self.assertEqual(
+                forecast["years"][0][period_field],
+                bazi["flow_year"][period_field],
+            )
+            self.assertEqual(
+                forecast["months"][0][period_field],
+                bazi["flow_month"][period_field],
+            )
