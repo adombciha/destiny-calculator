@@ -6,6 +6,7 @@
 
 ### Added
 
+- 紫微命主兩派並列：`ZiweiChart.soul_by_palace` 是按命宮地支取的命主星（izthon 預設），原本的 `soul` 仍按生年地支（reference-v2）。命盤 SVG 表頭顯示「命主：年支…／命宮…」，JSON 報告同時包含兩者。
 - 八字自動標出合沖刑害。新增 `find_bazi_relations()` 與 `BaziRelation`（種類、柱位、干支字）。`BaziChart.relations` 是本命四柱之間的關係；大運、流年、流月（含流年預測清單）的 `BaziPeriod.relations` 是該期間柱與本命四柱之間的關係。單盤與合併 JSON 報告都包含這些關係，Streamlit 八字頁在四柱表下方逐行列出。三合局、三會須三支齊全；不判斷合化，不列相破、半合、拱合、暗合。由 multi-agents-orch 試點產出，經人工審查。
 
 ### Fixed

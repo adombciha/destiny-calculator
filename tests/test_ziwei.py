@@ -12,6 +12,7 @@ from destiny_calculator import (
     NonexistentTimeError,
     calculate_ziwei,
     get_city,
+    render_ziwei_svg,
 )
 from destiny_calculator.ziwei import _browse_months, _browse_years
 
@@ -26,6 +27,10 @@ class ZiweiTests(unittest.TestCase):
         self.assertEqual(chart.lunar_date, "二〇〇〇年七月十七")
         # The reference profile takes the soul star from the birth-year branch.
         self.assertEqual((chart.soul, chart.body, chart.five_elements_class), ("廉貞", "文昌", "木三局"))
+        # The other common school takes the soul star from the Ming palace branch (午 → 破軍).
+        self.assertEqual(chart.soul_by_palace, "破軍")
+        svg = render_ziwei_svg(chart)
+        self.assertIn("命主：年支廉貞／命宮破軍", svg)
         soul = next(p for p in chart.palaces if p.name == "命宮")
         body = next(p for p in chart.palaces if p.is_body_palace)
         self.assertEqual((soul.gan_zhi, body.gan_zhi), ("壬午", "丙戌"))
