@@ -4,6 +4,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- 八字自動標出合沖刑害。新增 `find_bazi_relations()` 與 `BaziRelation`（種類、柱位、干支字）。`BaziChart.relations` 是本命四柱之間的關係；大運、流年、流月（含流年預測清單）的 `BaziPeriod.relations` 是該期間柱與本命四柱之間的關係。單盤與合併 JSON 報告都包含這些關係，Streamlit 八字頁在四柱表下方逐行列出。三合局、三會須三支齊全；不判斷合化，不列相破、半合、拱合、暗合。由 multi-agents-orch 試點產出，經人工審查。
+
 ### Fixed
 
 - sdist 新增 `MANIFEST.in`，納入 `tests/fixtures/*.json`（含 `western_reference.json`）。從解開的 sdist 執行測試時，不再因缺少西洋參考資料而失敗（#4）。`PLAN.md` 與 `data/ephemeris/` 不會進入 sdist。

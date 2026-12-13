@@ -101,6 +101,41 @@ def _chart_preview(chart, renderer, name, alt, *, json_years=None, json_query=No
         )
 
 
+def format_bazi_relation(relation) -> str:
+    """Format a single BaZi pillar relation as one line without interpretation."""
+    participants = " — ".join(
+        f"{position}{character}"
+        for position, character in zip(relation.positions, relation.characters, strict=True)
+    )
+    return f"{participants}：{relation.kind}"
+
+
+def bazi_relation_sections(chart) -> tuple[tuple[str, tuple[str, ...]], ...]:
+    """Collect formatted relation lines for natal pillars and active timing periods."""
+    groups = [("本命四柱", chart.relations)]
+    if chart.current_luck is not None:
+        groups.append((f"大運（{chart.current_luck.pillar.gan_zhi}）", chart.current_luck.relations))
+    groups.append((f"流年（{chart.flow_year.pillar.gan_zhi}）", chart.flow_year.relations))
+    groups.append((f"流月（{chart.flow_month.pillar.gan_zhi}）", chart.flow_month.relations))
+    return tuple(
+        (title, tuple(format_bazi_relation(relation) for relation in relations))
+        for title, relations in groups
+        if relations
+    )
+
+
+def _render_bazi_relations(chart) -> None:
+    st.subheader("合沖刑害", anchor=False)
+    sections = bazi_relation_sections(chart)
+    if not sections:
+        st.caption("無偵測到合沖刑害關係。")
+        return
+    for title, lines in sections:
+        st.write(f"**{title}**")
+        for line in lines:
+            st.write(line)
+
+
 def bazi(chart, ctx):
     pillars = (("年柱", chart.year), ("月柱", chart.month), ("日柱", chart.day), ("時柱", chart.hour))
     with st.container(horizontal=True):
@@ -121,6 +156,7 @@ def bazi(chart, ctx):
     _chart_preview(
         chart, dc.render_bazi_svg, "bazi", "八字四柱、大運及節氣流年流月命盤", json_years=ctx.years,
     )
+    _render_bazi_relations(chart)
     with st.expander("四柱與大運完整資料"):
         st.subheader("四柱", anchor=False)
         st.dataframe(

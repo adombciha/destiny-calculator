@@ -1,7 +1,7 @@
 """Shared birth data and time handling for destiny charts."""
 
 from .cities import get_city, list_cities
-from .bazi import BaziChart, BaziPeriod, Pillar, calculate_bazi
+from .bazi import BaziChart, BaziPeriod, BaziRelation, Pillar, calculate_bazi, find_bazi_relations
 from .birthday_card import BirthdayCardChart, calculate_birthday_card
 from .chenggu import ChengguChart, calculate_chenggu
 from .models import BirthData, BirthPlace
@@ -23,6 +23,7 @@ __all__ = [
     "AmbiguousTimeError",
     "BaziChart",
     "BaziPeriod",
+    "BaziRelation",
     "BirthData",
     "BirthPlace",
     "BirthdayCardChart",
@@ -60,6 +61,7 @@ __all__ = [
     "XiuyaoChart",
     "export_chart_json",
     "export_report_json",
+    "find_bazi_relations",
     "get_city",
     "list_cities",
     "resolve_local_time",
