@@ -306,3 +306,21 @@ class AppTests(unittest.TestCase):
         self.assertIn("合沖刑害", [item.value for item in bazi_tab.subheader])
         self.assertIn("**本命四柱**", rendered)
         self.assertFalse(any(line.startswith("**大運") for line in rendered))
+
+    @unittest.skipUnless(HAS_WESTERN, "Install western dependencies and ephemeris.")
+    def test_jyotish_division_radio_and_escaped_place_name(self):
+        app = self.new_app()
+        app.selectbox(key="city").set_value("手動地點").run()
+        app.text_input(key="place_name").set_value('A&B <測試> "地點"')
+        app.text_input(key="timezone").set_value("Asia/Taipei")
+        app.number_input(key="latitude").set_value(25.05306)
+        app.number_input(key="longitude").set_value(121.52639)
+        self.submit(app)
+        self.assertFalse(app.exception)
+        app.radio(key="jyotish_division").set_value("D9 九分盤").run()
+        self.assertFalse(app.exception)
+        self.assertEqual(app.radio(key="jyotish_division").value, "D9 九分盤")
+        app.radio(key="jyotish_division").set_value("D10 十分盤").run()
+        self.assertFalse(app.exception)
+        self.assertTrue(any("&lt;測試&gt;" in block.value for block in app.html))
+

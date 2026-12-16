@@ -12,6 +12,7 @@ import streamlit as st
 # Look renderers up at call time: this module stays cached across Streamlit reruns,
 # so names bound at import would ignore patches applied to the package.
 import destiny_calculator as dc
+from app_ui.theme import badge_html, render_cards, render_plate_header
 from destiny_calculator.charts import ziwei_transformation_rows
 from destiny_calculator.timing import timing_window
 from destiny_calculator.western import SIGNS, WesternChart, format_zodiac
@@ -58,47 +59,66 @@ def format_time(value: datetime) -> str:
     return value.isoformat(sep=" ", timespec="seconds")
 
 
-def _chart_preview(chart, renderer, name, alt, *, json_years=None, json_query=None, **options):
+def _short_span(starts_at: datetime, ends_at: datetime) -> str:
+    return f"{starts_at.date().isoformat()} 至 {ends_at.date().isoformat()}"
+
+
+def _chart_preview(
+    chart,
+    renderer,
+    name,
+    alt,
+    *,
+    plate_title="",
+    plate_subtitle="",
+    json_years=None,
+    json_query=None,
+    **options,
+):
     svg = None
     try:
         svg = renderer(chart, **options)
     except ValueError as error:
         st.warning(f"命盤圖無法繪製。仍可查看完整資料與下載 JSON。原因：{error}")
-    if svg is not None:
-        st.image(svg, width="stretch", alt=alt)
-        with st.expander("查看原尺寸命盤"):
-            label = escape(alt, quote=True)
-            encoded = b64encode(svg.encode("utf-8")).decode("ascii")
-            st.html(
-                f'<div role="region" aria-label="{label}" tabindex="0" '
-                'style="max-height:70vh;overflow:auto">'
-                f'<img alt="{label}" src="data:image/svg+xml;base64,{encoded}" '
-                'style="display:block;max-width:none"></div>'
-            )
+
     suffix = "natal" if isinstance(chart, WesternChart) else chart.query_datetime.date().isoformat()
-    with st.container(horizontal=True):
+    with st.container(border=True):
+        if plate_title:
+            render_plate_header(plate_title, plate_subtitle)
         if svg is not None:
+            st.image(svg, width="stretch", alt=alt)
+        with st.container(horizontal=True):
+            if svg is not None:
+                st.download_button(
+                    "下載此盤 SVG",
+                    svg,
+                    file_name=f"{name}-{suffix}.svg",
+                    mime="image/svg+xml",
+                    key=name + "_svg",
+                    on_click="ignore",
+                )
             st.download_button(
-                "下載此盤 SVG",
-                svg,
-                file_name=f"{name}-{suffix}.svg",
-                mime="image/svg+xml",
-                key=name + "_svg",
+                "下載此盤完整 JSON",
+                dc.export_chart_json(chart)
+                if json_years is None
+                else partial(
+                    dc.export_chart_json, chart, ziwei_years=json_years, bazi_years=json_years,
+                    query_datetime=json_query, timing_years=json_years if json_query is not None else None,
+                ),
+                file_name=f"{name}-{suffix}.json",
+                mime="application/json",
+                key=name + "_json",
                 on_click="ignore",
             )
-        st.download_button(
-            "下載此盤完整 JSON",
-            dc.export_chart_json(chart)
-            if json_years is None
-            else partial(
-                dc.export_chart_json, chart, ziwei_years=json_years, bazi_years=json_years,
-                query_datetime=json_query, timing_years=json_years if json_query is not None else None,
-            ),
-            file_name=f"{name}-{suffix}.json",
-            mime="application/json",
-            key=name + "_json",
-            on_click="ignore",
-        )
+        if svg is not None:
+            with st.expander("查看原尺寸命盤"):
+                label = escape(alt, quote=True)
+                encoded = b64encode(svg.encode("utf-8")).decode("ascii")
+                st.html(
+                    f'<div class="folio-zoom-region" role="region" aria-label="{label}" tabindex="0">'
+                    f'<img alt="{label}" src="data:image/svg+xml;base64,{encoded}" '
+                    'style="display:block;max-width:none"></div>'
+                )
 
 
 def format_bazi_relation(relation) -> str:
@@ -130,31 +150,57 @@ def _render_bazi_relations(chart) -> None:
     if not sections:
         st.caption("無偵測到合沖刑害關係。")
         return
-    for title, lines in sections:
-        st.write(f"**{title}**")
-        for line in lines:
-            st.write(line)
+    cols = st.columns(2)
+    for idx, (title, lines) in enumerate(sections):
+        with cols[idx % 2]:
+            with st.container(border=True):
+                st.write(f"**{title}**")
+                for line in lines:
+                    st.write(line)
 
 
 def bazi(chart, ctx):
     pillars = (("年柱", chart.year), ("月柱", chart.month), ("日柱", chart.day), ("時柱", chart.hour))
-    with st.container(horizontal=True):
-        for label, pillar in pillars:
-            st.metric(label, pillar.gan_zhi, border=True, width=112)
+    render_cards(
+        [
+            {
+                "label": label,
+                "value": p.gan_zhi,
+                "value_style": "pillar",
+                "badge": "日主" if label == "日柱" else p.stem_ten_god,
+                "badge_variant": "primary" if label == "日柱" else "neutral",
+                "highlight": label == "日柱",
+                "meta": f"五行 {'／'.join(p.elements)} · 藏干 {'、'.join(p.hidden_stems)}",
+            }
+            for label, p in pillars
+        ],
+        columns="4",
+    )
+
     current = chart.current_luck
-    if current is not None:
-        st.write(f"**當前大運**　{current.pillar.gan_zhi} · {current.pillar.stem_ten_god}")
-    else:
-        st.write("**當前大運**　此查詢時刻無適用大運")
-    ctx.navigation(chart, "bazi")
-    st.caption(
-        f"節氣流年 {chart.flow_year.pillar.gan_zhi}：{format_time(chart.flow_year.starts_at)} 至 {format_time(chart.flow_year.ends_at)}（不含）"
-    )
-    st.caption(
-        f"節氣流月 {chart.flow_month.pillar.gan_zhi}：{format_time(chart.flow_month.starts_at)} 至 {format_time(chart.flow_month.ends_at)}（不含）"
-    )
+    with st.container(border=True):
+        luck_badge = (
+            badge_html(f"當前大運 {current.pillar.gan_zhi} · {current.pillar.stem_ten_god}", "primary")
+            if current is not None
+            else badge_html("當前大運：此查詢時刻無適用大運", "amber")
+        )
+        year_badge = badge_html(f"節氣流年 {chart.flow_year.pillar.gan_zhi}", "neutral")
+        month_badge = badge_html(f"節氣流月 {chart.flow_month.pillar.gan_zhi}", "accent")
+        st.html(f'<div class="folio-badge-row" style="margin-bottom:0.45rem">{luck_badge}{year_badge}{month_badge}</div>')
+        ctx.navigation(chart, "bazi")
+        st.caption(
+            f"節氣流年：{format_time(chart.flow_year.starts_at)} 至 {format_time(chart.flow_year.ends_at)}（不含）"
+            f" ｜ 節氣流月：{format_time(chart.flow_month.starts_at)} 至 {format_time(chart.flow_month.ends_at)}（不含）"
+        )
+
     _chart_preview(
-        chart, dc.render_bazi_svg, "bazi", "八字四柱、大運及節氣流年流月命盤", json_years=ctx.years,
+        chart,
+        dc.render_bazi_svg,
+        "bazi",
+        "八字四柱、大運及節氣流年流月命盤",
+        plate_title="八字命盤典藏圖版",
+        plate_subtitle=f"節氣流年 {chart.flow_year.pillar.gan_zhi} · 節氣流月 {chart.flow_month.pillar.gan_zhi}",
+        json_years=ctx.years,
     )
     _render_bazi_relations(chart)
     with st.expander("四柱與大運完整資料"):
@@ -172,6 +218,7 @@ def bazi(chart, ctx):
                 for label, p in pillars
             ],
             hide_index=True,
+            width="stretch",
         )
         st.subheader("大運", anchor=False)
         st.dataframe(
@@ -186,6 +233,7 @@ def bazi(chart, ctx):
                 for p in chart.luck_periods
             ],
             hide_index=True,
+            width="stretch",
         )
 
 
@@ -211,7 +259,8 @@ def _ziwei_browser(chart, years):
             ),
             min(year_ranges),
         )
-        year = st.number_input(
+        year_col, action_col = st.columns((1, 1.6), vertical_alignment="bottom")
+        year = year_col.number_input(
             "農曆年",
             min_value=min(year_ranges),
             max_value=max(year_ranges),
@@ -227,12 +276,12 @@ def _ziwei_browser(chart, years):
         selected = st.radio("流年或農曆月", tuple(periods), horizontal=True, key="ziwei_browse_period")
         start, end = periods[selected]
         if years == (0, 0):
-            st.caption(f"當期查詢 {format_time(anchor.query_datetime)}")
+            action_col.caption(f"當期查詢 {format_time(anchor.query_datetime)}")
             query = anchor.query_datetime
         else:
-            st.caption(f"有效期間 {format_time(start)} 至 {format_time(end)}（不含）")
+            action_col.caption(f"有效期間 {format_time(start)} 至 {format_time(end)}（不含）")
             query = chart.query_datetime if start.astimezone(UTC) <= current < end.astimezone(UTC) else start
-        if st.button("查看命盤", key="ziwei_browse_view"):
+        if st.button("查看命盤", type="primary", key="ziwei_browse_view"):
             mode = "流年" if selected == "流年" else "流月"
             # Apply the selection before the next run creates the query widgets.
             state["ziwei_browse_request"] = (chart.birth, query, mode)
@@ -240,39 +289,80 @@ def _ziwei_browser(chart, years):
 
 
 def ziwei(chart, ctx):
-    ctx.navigation(chart, "ziwei")
-    _ziwei_browser(chart, ctx.years)
-    columns = st.columns((3, 2))
-    st.session_state.setdefault("ziwei_mode", "流月")
-    mode = columns[0].radio("命盤層次", list(MODES), horizontal=True, key="ziwei_mode")
-    extra = columns[1].checkbox("同時顯示大限", key="show_decadal", disabled=mode == "大限")
+    luck_kind = "童限" if chart.is_childhood else "大限"
+    render_cards(
+        [
+            {
+                "label": "五行局與本命農曆",
+                "value": chart.five_elements_class,
+                "badge": f"虛歲 {chart.nominal_age}",
+                "badge_variant": "primary",
+                "highlight": True,
+                "meta": chart.lunar_date,
+            },
+            {
+                "label": "命主／身主",
+                "value": f"{chart.soul}／{chart.body}",
+                "badge": f"命宮取星 {chart.soul_by_palace}",
+                "meta": f"子年斗君：{chart.zi_dou}",
+            },
+            {
+                "label": f"{luck_kind}與農曆流年",
+                "value": f"{chart.current_luck.gan_zhi} · {chart.flow_year.gan_zhi}",
+                "badge": "農曆流年",
+                "meta": _short_span(chart.flow_year.starts_at, chart.flow_year.ends_at),
+            },
+            {
+                "label": "農曆流月",
+                "value": chart.flow_month.gan_zhi,
+                "badge": "查詢農曆",
+                "badge_variant": "accent",
+                "meta": f"{chart.query_lunar_date}",
+            },
+        ],
+        columns="4",
+    )
+
+    with st.container(border=True):
+        mode_col, extra_col = st.columns((2.2, 1), vertical_alignment="bottom")
+        st.session_state.setdefault("ziwei_mode", "流月")
+        mode = mode_col.radio("命盤層次", list(MODES), horizontal=True, key="ziwei_mode")
+        extra = extra_col.checkbox("同時顯示大限", key="show_decadal", disabled=mode == "大限")
+        ctx.navigation(chart, "ziwei")
+        st.caption(
+            f"農曆流年 {chart.flow_year.gan_zhi}：{format_time(chart.flow_year.starts_at)} 至 {format_time(chart.flow_year.ends_at)}（不含）"
+            f" ｜ 農曆流月 {chart.flow_month.gan_zhi}：{format_time(chart.flow_month.starts_at)} 至 {format_time(chart.flow_month.ends_at)}（不含）"
+        )
+        st.caption(f"查詢農曆日期：{chart.query_lunar_date}。閏月前後段分開查詢。")
+
     layers = MODES[mode]
     if extra and "decadal" not in layers:
         layers = ("natal", "decadal", *layers[1:])
-    st.caption(
-        f"農曆流年 {chart.flow_year.gan_zhi}：{format_time(chart.flow_year.starts_at)} 至 {format_time(chart.flow_year.ends_at)}（不含）"
+    layer_text = "、".join(
+        label for label, mode_layers in MODES.items() if mode_layers[-1] in layers
     )
-    st.caption(
-        f"農曆流月 {chart.flow_month.gan_zhi}：{format_time(chart.flow_month.starts_at)} 至 {format_time(chart.flow_month.ends_at)}（不含）"
+
+    _ziwei_browser(chart, ctx.years)
+
+    _chart_preview(
+        chart,
+        dc.render_ziwei_svg,
+        "ziwei-" + MODES[mode][-1],
+        "紫微十二宮：" + layer_text,
+        plate_title="紫微十二宮命盤圖版",
+        plate_subtitle=f"顯示層次：{layer_text}",
+        json_years=ctx.years,
+        layers=layers,
     )
-    st.caption(f"查詢農曆日期：{chart.query_lunar_date}。閏月前後段分開查詢。")
-    with st.expander("四化總表（文字）"):
+
+    with st.expander("四化總表（文字）", expanded=True):
         st.table(
             [
                 dict(zip(("層次", "祿", "權", "科", "忌"), (label, *stars)))
                 for label, stars in ziwei_transformation_rows(chart)
             ]
         )
-    _chart_preview(
-        chart,
-        dc.render_ziwei_svg,
-        "ziwei-" + MODES[mode][-1],
-        "紫微十二宮：" + "、".join(
-            label for label, mode_layers in MODES.items() if mode_layers[-1] in layers
-        ),
-        json_years=ctx.years,
-        layers=layers,
-    )
+
     with st.expander("十二宮完整資料"):
 
         def stars(values):
@@ -304,6 +394,7 @@ def ziwei(chart, ctx):
                 for p in chart.palaces
             ],
             hide_index=True,
+            width="stretch",
         )
         for label, cycle in (
             ("大限／童限", chart.current_luck),
@@ -322,20 +413,54 @@ def ziwei(chart, ctx):
                     for p in chart.palaces
                 ],
                 hide_index=True,
+                width="stretch",
             )
 
 
 def western(chart, ctx):
     st.caption("本命盤以出生瞬間計算，時間主星依目前查詢日期顯示。")
     alt = "西洋本命圓盤，含十天體及主要相位"
+    summary_cards = []
     if chart.house_status != "ok":
         st.warning("此地點與時刻的 Placidus 宮位不可用。仍可查看天體與相位。")
     else:
         alt = "西洋本命圓盤，含十天體、Placidus 宮位及主要相位"
-        columns = st.columns(2)
-        columns[0].metric("上升 ASC", format_zodiac(chart.ascendant))
-        columns[1].metric("天頂 MC", format_zodiac(chart.midheaven))
-    _chart_preview(chart, dc.render_western_svg, "western", alt, json_years=ctx.years, json_query=ctx.query)
+        summary_cards.extend(
+            [
+                {"label": "上升 ASC", "value": format_zodiac(chart.ascendant), "highlight": True},
+                {"label": "天頂 MC", "value": format_zodiac(chart.midheaven)},
+            ]
+        )
+    if ctx.timing is not None:
+        timing = ctx.timing
+        summary_cards.append(
+            {
+                "label": "晝夜盤別",
+                "value": "日生盤" if timing.sect == "day" else "夜生盤",
+                "badge": "時間主星基準",
+            }
+        )
+        if timing.lot_of_fortune is not None:
+            summary_cards.append(
+                {
+                    "label": "福點／精神點",
+                    "value": format_zodiac(timing.lot_of_fortune),
+                    "meta": f"精神點 {format_zodiac(timing.lot_of_spirit)}",
+                }
+            )
+    if summary_cards:
+        render_cards(summary_cards, columns=str(min(len(summary_cards), 4)))
+
+    _chart_preview(
+        chart,
+        dc.render_western_svg,
+        "western",
+        alt,
+        plate_title="西洋本命圓盤圖版",
+        plate_subtitle="回歸黃道 · Placidus 宮位與主要相位" if chart.house_cusps else "回歸黃道 · 十天體與主要相位",
+        json_years=ctx.years,
+        json_query=ctx.query,
+    )
     with st.expander("天體、相位與宮位資料" if chart.house_cusps else "天體與相位資料"):
         st.subheader("天體", anchor=False)
         st.dataframe(
@@ -353,6 +478,7 @@ def western(chart, ctx):
                 for p in chart.planets
             ],
             hide_index=True,
+            width="stretch",
         )
         names = {p.code: p.name for p in chart.planets}
         st.subheader("相位", anchor=False)
@@ -368,6 +494,7 @@ def western(chart, ctx):
                 for a in chart.aspects
             ],
             hide_index=True,
+            width="stretch",
         )
         if chart.house_cusps:
             st.subheader("宮頭", anchor=False)
@@ -377,21 +504,18 @@ def western(chart, ctx):
                     for i, c in enumerate(chart.house_cusps)
                 ],
                 hide_index=True,
+                width="stretch",
             )
         st.caption(
             f"固定星曆來源：{chart.ephemeris_revision}；Swiss Ephemeris {chart.swiss_ephemeris_version}。"
         )
+
     st.subheader("時間主星", anchor=False)
     if ctx.timing_error is not None:
         st.warning("時間主星無法計算。原因：" + ctx.timing_error)
     elif ctx.timing is not None:
         timing = ctx.timing
-        st.write("日生盤" if timing.sect == "day" else "夜生盤")
-        if timing.lot_of_fortune is not None:
-            st.write(
-                f"福點 {format_zodiac(timing.lot_of_fortune)} · 精神點 {format_zodiac(timing.lot_of_spirit)}"
-            )
-        else:
+        if timing.lot_of_fortune is None:
             st.caption("此位置無可用上升點，可查看法達星限。")
         timing_panel(timing.periods, ctx.query, ctx.years)
 
@@ -421,12 +545,13 @@ def _timing_rows(periods, query):
 def timing_panel(periods, query, years):
     window = timing_window(periods, query, years)
     if window.current:
-        st.dataframe(_timing_rows(window.current, query), hide_index=True)
+        st.caption("當期適用區段")
+        st.dataframe(_timing_rows(window.current, query), hide_index=True, width="stretch")
     else:
         st.info("此查詢時間無適用區段。")
     if window.periods and any(years):
-        with st.expander("查詢範圍內的完整區段"):
-            st.dataframe(_timing_rows(window.periods, query), hide_index=True)
+        with st.expander(f"查詢範圍內的完整區段（共 {len(window.periods)} 筆）"):
+            st.dataframe(_timing_rows(window.periods, query), hide_index=True, width="stretch")
 
 
 def download_chart_json(chart, name, query, years):
@@ -442,44 +567,121 @@ def download_chart_json(chart, name, query, years):
 
 def jyotish(chart, ctx):
     moon = chart.moon_nakshatra
-    st.caption(f"Lahiri 恆星黃道 · 歲差 {chart.ayanamsha_degrees:.4f}°")
-    st.write(f"月宿 **{moon.name}** · 第 {moon.pada} 足 · 宿主 {JYOTISH_NAMES[moon.lord]}")
-    for tab, placements in zip(st.tabs(("D1 本命", "D9 九分盤", "D10 十分盤")), (chart.d1, chart.d9, chart.d10)):
-        with tab:
-            st.dataframe([
+    render_cards(
+        [
+            {
+                "label": "月宿（Nakshatra）",
+                "value": moon.name,
+                "badge": f"第 {moon.pada} 足",
+                "badge_variant": "primary",
+                "highlight": True,
+            },
+            {
+                "label": "月宿宿主",
+                "value": JYOTISH_NAMES[moon.lord],
+                "meta": "Vimshottari 起運主星",
+            },
+            {
+                "label": "恆星歲差",
+                "value": f"{chart.ayanamsha_degrees:.4f}°",
+                "meta": "Lahiri 恆星黃道 · 整宮制",
+            },
+        ],
+        columns="3",
+    )
+
+    divisions = {"D1 本命": chart.d1, "D9 九分盤": chart.d9, "D10 十分盤": chart.d10}
+    with st.container(border=True):
+        selected = st.radio(
+            "分盤檢視",
+            tuple(divisions),
+            horizontal=True,
+            key="jyotish_division",
+        )
+        placements = divisions[selected]
+        st.dataframe(
+            [
                 {
-                    "星曜": JYOTISH_NAMES[p.body], "星座": JYOTISH_SIGNS[p.sign], "宮位": p.house,
+                    "星曜": JYOTISH_NAMES[p.body],
+                    "星座": JYOTISH_SIGNS[p.sign],
+                    "宮位": p.house,
                     **({"恆星黃經": round(p.longitude, 6)} if p.longitude is not None else {}),
                 }
                 for p in placements
-            ], hide_index=True)
+            ],
+            hide_index=True,
+            width="stretch",
+        )
+
     st.subheader("Vimshottari 運限", anchor=False)
     timing_panel(chart.periods, ctx.query, ctx.years)
     download_chart_json(chart, "jyotish", ctx.query, ctx.years)
 
 
 def qizheng(chart, ctx):
-    st.write(f"命宮 **{chart.ming_palace}** · 命度 **{chart.ming_mansion}{chart.ming_mansion_degree:.2f}°**")
-    st.dataframe([
-        {
-            "曜": p.name, "黃經": round(p.longitude, 6), "宮": p.palace,
-            "宮度": round(p.palace_degree, 4), "宿": p.mansion, "宿度": round(p.mansion_degree, 4),
-        }
-        for p in chart.luminaries
-    ], hide_index=True)
-    with st.expander("十干化曜"):
-        st.caption(f"生年 {chart.birth_year_ganzhi}")
-        st.table([{"化曜": p.name, "星曜": p.luminary_name} for p in chart.transformations])
+    render_cards(
+        [
+            {"label": "命宮", "value": chart.ming_palace, "highlight": True},
+            {"label": "命度", "value": f"{chart.ming_mansion}{chart.ming_mansion_degree:.2f}°"},
+            {"label": "生年干支", "value": chart.birth_year_ganzhi, "meta": "十干化曜依立春年干"},
+        ],
+        columns="3",
+    )
+
+    lum_col, trans_col = st.columns((1.7, 1), gap="medium")
+    with lum_col:
+        with st.container(border=True):
+            render_plate_header("十一曜躔度", "《新法曆書》黃道宿界")
+            st.dataframe(
+                [
+                    {
+                        "曜": p.name,
+                        "黃經": round(p.longitude, 6),
+                        "宮": p.palace,
+                        "宮度": round(p.palace_degree, 4),
+                        "宿": p.mansion,
+                        "宿度": round(p.mansion_degree, 4),
+                    }
+                    for p in chart.luminaries
+                ],
+                hide_index=True,
+                width="stretch",
+            )
+    with trans_col:
+        with st.container(border=True):
+            render_plate_header("十干化曜", f"生年 {chart.birth_year_ganzhi}")
+            st.table([{"化曜": p.name, "星曜": p.luminary_name} for p in chart.transformations])
+
     st.subheader("大限、小限與逐年行度", anchor=False)
     timing_panel(chart.periods, ctx.query, ctx.years)
     download_chart_json(chart, "qizheng", ctx.query, ctx.years)
 
 
 def heluo(chart, ctx):
-    st.caption("四柱 " + "　".join(p.gan_zhi for p in chart.four_pillars))
-    st.write(f"天數 {chart.heaven_number} · 地數 {chart.earth_number}")
-    for col, title, hexagram in zip(st.columns(2), ("先天卦", "後天卦"), (chart.earlier_heaven, chart.later_heaven)):
-        col.metric(title, hexagram.name, f"元堂 {hexagram.line_name}", delta_color="off")
+    pillars_text = "　".join(p.gan_zhi for p in chart.four_pillars)
+    render_cards(
+        [
+            {
+                "label": "先天卦",
+                "value": chart.earlier_heaven.name,
+                "badge": f"元堂 {chart.earlier_heaven.line_name}",
+                "badge_variant": "primary",
+                "highlight": True,
+            },
+            {
+                "label": "後天卦",
+                "value": chart.later_heaven.name,
+                "badge": f"元堂 {chart.later_heaven.line_name}",
+                "badge_variant": "accent",
+            },
+            {
+                "label": "天地數與四柱",
+                "value": f"天 {chart.heaven_number} · 地 {chart.earth_number}",
+                "meta": f"四柱 {pillars_text}",
+            },
+        ],
+        columns="3",
+    )
     st.subheader("大運爻與流年卦", anchor=False)
     timing_panel(chart.periods, ctx.query, ctx.years)
     download_chart_json(chart, "heluo", ctx.query, ctx.years)
