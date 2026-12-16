@@ -92,5 +92,5 @@ Because this run was unattended, the following assumptions were made and documen
 
 ## 6. Verification
 
-- Command: `/home/oss-gp/destiny-calculator/.venv/bin/python -m unittest discover -s tests`
+- Command: `~/destiny-calculator/.venv/bin/python -m unittest discover -s tests`
 - Result: **201 tests ran, OK** (all 200 original tests pass untouched + 1 new UI regression test verifying Jyotish division switching and HTML-escaped custom place names).
