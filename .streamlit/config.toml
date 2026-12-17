@@ -10,9 +10,31 @@ toolbarMode = "minimal"
 
 [theme]
 base = "light"
-primaryColor = "#175F58"
-backgroundColor = "#F8F6F0"
+primaryColor = "#145A52"
+backgroundColor = "#F6F3EC"
 secondaryBackgroundColor = "#FFFFFF"
-textColor = "#17262A"
-borderColor = "#858C83"
+textColor = "#182226"
+borderColor = "#D6CFC2"
+dataframeBorderColor = "#D6CFC2"
+dataframeHeaderBackgroundColor = "#EFECE4"
+dataframeHeaderTextColor = "#182226"
 showWidgetBorder = true
+showSidebarBorder = true
+baseRadius = "0.25rem"
+buttonRadius = "0.25rem"
+font = "sans-serif"
+headingFont = "serif"
+baseFontSize = 15
+chartCategoricalColors = ["#145A52", "#2B5B7C", "#9E6B24", "#6F4B7E", "#A33220", "#4E7255"]
+redColor = "#A33220"
+orangeColor = "#9E6B24"
+greenColor = "#145A52"
+blueColor = "#2B5B7C"
+violetColor = "#6F4B7E"
+grayColor = "#4A5659"
+
+[theme.sidebar]
+backgroundColor = "#ECE7DC"
+secondaryBackgroundColor = "#FFFFFF"
+textColor = "#182226"
+borderColor = "#D6CFC2"
