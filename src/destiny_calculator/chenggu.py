@@ -3,7 +3,7 @@
 from dataclasses import dataclass
 from datetime import timedelta
 
-from .bazi import _solar
+from .calendar_rules import solar
 from .models import BirthData
 
 CHENGGU_RULE_VERSION = "chenggu-majority-table-v1"
@@ -59,7 +59,7 @@ def calculate_chenggu(birth: BirthData) -> ChengguChart:
         raise ValueError("birth must be a BirthData.")
     local = birth.local_datetime
     hour_branch = _BRANCHES[(local.hour + 1) // 2 % 12]
-    lunar = _solar(local + timedelta(hours=1) if local.hour == 23 else local).getLunar()
+    lunar = solar(local + timedelta(hours=1) if local.hour == 23 else local).getLunar()
     month, day = lunar.getMonth(), lunar.getDay()
     leap = month < 0
     # A leap month weighs as its own month through the 15th and as the next month after.
