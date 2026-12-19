@@ -1,9 +1,11 @@
+import json
 import unittest
 from dataclasses import FrozenInstanceError, asdict
 from datetime import UTC, datetime
 from unittest.mock import patch
 
 from izthon.astro import by_solar, get_config, reset_config, set_config
+from izthon.util import time_to_index
 
 from destiny_calculator import (
     AmbiguousTimeError,
@@ -11,6 +13,7 @@ from destiny_calculator import (
     BirthPlace,
     NonexistentTimeError,
     calculate_ziwei,
+    export_report_json,
     get_city,
     render_ziwei_svg,
 )
@@ -249,6 +252,116 @@ class ZiweiTests(unittest.TestCase):
                     (chart.soul_by_palace, chart.body, chart.five_elements_class),
                     (direct.soul, direct.body, direct.five_elements_class),
                 )
+
+    def test_late_zi_after_leap_fifteenth_aligns_body_palace_month_stars_and_flows(self):
+        # Verify body palace, month-based stars, full palace layout, and flows for both genders.
+        query_zi_cny = datetime(2032, 2, 11, 12)  # 壬子年正月初一
+        for gender in ("female", "male"):
+            with self.subTest(gender=gender):
+                late_birth = BirthData(datetime(2020, 6, 11, 23), self.taipei, gender)
+                next_birth = BirthData(datetime(2020, 6, 12, 0), self.taipei, gender)
+                late = calculate_ziwei(late_birth, late_birth.local_datetime)
+                next_midnight = calculate_ziwei(next_birth, next_birth.local_datetime)
+
+                self.assertEqual(late.palaces, next_midnight.palaces)
+                self.assertEqual(
+                    (late.soul, late.soul_by_palace, late.body, late.five_elements_class, late.zi_dou),
+                    (
+                        next_midnight.soul,
+                        next_midnight.soul_by_palace,
+                        next_midnight.body,
+                        next_midnight.five_elements_class,
+                        next_midnight.zi_dou,
+                    ),
+                )
+
+                # Month-based stars (左輔, 右弼) and body palace must move past the day-15 chart.
+                day15_late = calculate_ziwei(
+                    BirthData(datetime(2020, 6, 6, 23), self.taipei, gender),
+                    datetime(2020, 6, 6, 23),
+                )
+                body_branch = lambda c: next(p.gan_zhi[-1] for p in c.palaces if p.is_body_palace)
+                minor_branch = lambda c, star: next(
+                    p.gan_zhi[-1] for p in c.palaces if any(s.name == star for s in p.minor_stars)
+                )
+                self.assertNotEqual(body_branch(late), body_branch(day15_late))
+                self.assertNotEqual(minor_branch(late, "左輔"), minor_branch(day15_late, "左輔"))
+                self.assertNotEqual(minor_branch(late, "右弼"), minor_branch(day15_late, "右弼"))
+
+                # 23:59 stays shifted with the real lunar date; 22:59 (亥 hour) does not shift.
+                late_end = calculate_ziwei(
+                    BirthData(datetime(2020, 6, 11, 23, 59), self.taipei, gender),
+                    datetime(2020, 6, 11, 23, 59),
+                )
+                before_zi = calculate_ziwei(
+                    BirthData(datetime(2020, 6, 11, 22, 59), self.taipei, gender),
+                    datetime(2020, 6, 11, 22, 59),
+                )
+                self.assertEqual(late_end.palaces, late.palaces)
+                self.assertEqual(late_end.lunar_date, "二〇二〇年閏四月二十")
+                self.assertNotEqual(before_zi.palaces, late.palaces)
+
+                # Flow month in a 子-year 正月 must land on zi_dou, and forecast must match D+1 00:00.
+                late_future = calculate_ziwei(late_birth, query_zi_cny)
+                next_future = calculate_ziwei(next_birth, query_zi_cny)
+                self.assertEqual(late_future.palaces[late_future.flow_month.index].gan_zhi[-1], late_future.zi_dou)
+                self.assertEqual(
+                    (late_future.current_luck, late_future.flow_year, late_future.flow_month),
+                    (next_future.current_luck, next_future.flow_year, next_future.flow_month),
+                )
+                late_forecast = json.loads(export_report_json((late_future,), ziwei_years=(0, 1)))["results"]["ziwei"]["data"]["flow_forecast"]
+                next_forecast = json.loads(export_report_json((next_future,), ziwei_years=(0, 1)))["results"]["ziwei"]["data"]["flow_forecast"]
+                self.assertEqual(late_forecast, next_forecast)
+
+    def test_late_zi_on_thirty_day_leap_month_end_and_render(self):
+        late = calculate_ziwei(
+            BirthData(datetime(2017, 8, 21, 23), self.taipei, "male"),
+            datetime(2017, 8, 21, 23),
+        )
+        next_midnight = calculate_ziwei(
+            BirthData(datetime(2017, 8, 22, 0), self.taipei, "male"),
+            datetime(2017, 8, 22, 0),
+        )
+        self.assertEqual(late.palaces, next_midnight.palaces)
+        self.assertEqual(late.zi_dou, next_midnight.zi_dou)
+        self.assertEqual(late.lunar_date, "二〇一七年閏六月三十")
+        self.assertIn("二〇一七年閏六月三十", render_ziwei_svg(late))
+
+    def test_leap_other_hours_and_lunar_new_year_eve_late_zi_unchanged(self):
+        # Non-late-zi hours after leap day 15 must match izthon directly.
+        for hour in (0, 1, 3, 5, 7, 9, 11, 13, 15, 17, 19, 21, 22):
+            with self.subTest(hour=hour):
+                local = datetime(2020, 6, 11, hour)
+                chart = self._ziwei(local)
+                direct = by_solar(
+                    "2020-06-11", time_to_index(hour), "女", fix_leap=True,
+                    language="zh-TW", config=ziwei._chart_config(), plate="sky",
+                )
+                self.assertEqual(self._layout(chart), [
+                    [p.heavenly_stem + p.earthly_branch, [s.name for s in p.major_stars]]
+                    for p in direct.palaces
+                ])
+                self.assertEqual(chart.lunar_date, direct.lunar_date.translate(ziwei.TRADITIONAL))
+                self.assertEqual(
+                    (chart.soul_by_palace, chart.body, chart.five_elements_class),
+                    (direct.soul, direct.body, direct.five_elements_class),
+                )
+
+        # Non-leap Lunar New Year's Eve at 23:00 must keep 臘月廿九 and match izthon directly.
+        lny_eve = self._ziwei(datetime(2025, 1, 28, 23))
+        direct_lny = by_solar(
+            "2025-01-28", 12, "女", fix_leap=True,
+            language="zh-TW", config=ziwei._chart_config(), plate="sky",
+        )
+        self.assertEqual(lny_eve.lunar_date, "二〇二四年臘月廿九")
+        self.assertEqual(self._layout(lny_eve), [
+            [p.heavenly_stem + p.earthly_branch, [s.name for s in p.major_stars]]
+            for p in direct_lny.palaces
+        ])
+        self.assertEqual(
+            (lny_eve.soul_by_palace, lny_eve.body, lny_eve.five_elements_class),
+            (direct_lny.soul, direct_lny.body, direct_lny.five_elements_class),
+        )
 
     def test_birth_date_range_and_long_query_rejection(self):
         birth = BirthData(datetime(1900, 1, 30), self.taipei, "female")
