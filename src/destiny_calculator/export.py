@@ -13,12 +13,12 @@ from .heluo import HeluoChart
 from .jyotish import JyotishChart
 from .ninestar import NineStarChart
 from .qizheng import QizhengChart
-from .systems import SYSTEM_CATALOG, system_of
+from . import western_timing
+from .systems import SYSTEM_CATALOG, system_of, system_status
 from .time_utils import DEFAULT_FLOW_YEARS
 from .tzolkin import TzolkinChart
 from .timing import timing_bounds, timing_window
 from .western import WesternChart
-from .western_timing import calculate_western_timing
 from .xiuyao import XiuyaoChart
 from .ziwei import ZiweiChart
 from .ziwei import _flow_forecast as _ziwei_flow_forecast
@@ -90,20 +90,17 @@ def export_report_json(
         if results[name]["status"] != "not_requested":
             raise ValueError("A report cannot contain duplicate chart systems.")
         data = {f.name: _value(getattr(chart, f.name)) for f in fields(chart) if f.name not in ("birth", "periods")}
-        status = "ok"
+        timing_error = None
         if name == "bazi":
             data["flow_forecast"] = _value(_bazi_flow_forecast(chart, bazi_years))
         elif name == "ziwei":
             data["flow_forecast"] = _value(_ziwei_flow_forecast(chart, ziwei_years))
         elif name == "western":
-            if chart.house_status != "ok":
-                status = "partial"
             if periods_requested:
                 try:
-                    timing = calculate_western_timing(chart, through=horizon)
+                    timing = western_timing.calculate_western_timing(chart, through=horizon)
                 except ValueError as error:
-                    data["timing_error"] = str(error)
-                    status = "partial"
+                    timing_error = data["timing_error"] = str(error)
                 else:
                     data["timing"] = {
                         **{f.name: _value(getattr(timing, f.name)) for f in fields(timing) if f.name != "periods"},
@@ -111,7 +108,10 @@ def export_report_json(
                     }
         elif info.has_periods:
             data["timing"] = _value(timing_window(chart.periods, query, years))
-        results[name] = {"status": status, "data": data}
+        status = system_status(chart, timing_error=timing_error)
+        results[name] = {"status": status.state, "data": data}
+        if status.problems:
+            results[name]["problems"] = dict(status.problems)
     for name in errors:
         if name not in results or results[name]["status"] != "not_requested":
             raise ValueError("Errors must name a supported system without a successful chart.")

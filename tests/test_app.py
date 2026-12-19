@@ -1,4 +1,5 @@
 import importlib.util
+import json
 import sys
 import tempfile
 import unittest
@@ -14,6 +15,7 @@ from destiny_calculator import (
     get_city,
 )
 from destiny_calculator.bazi import BaziRelation
+from destiny_calculator.export import export_report_json
 from destiny_calculator.systems import SYSTEM_CATALOG, TIMING_LEVELS
 
 # Birthday systems need no ephemeris, so they stay available when western data is missing.
@@ -391,6 +393,127 @@ class AppTests(unittest.TestCase):
         self.assertEqual(app.session_state["report"][1], original)
         app.number_input(key="ziwei_browse_year").set_value(2024).run()
         self.assertEqual(app.radio(key="ziwei_browse_period").value, "流年")
+        self.assertFalse(app.exception)
+
+    @unittest.skipUnless(HAS_WESTERN, "Install western dependencies and ephemeris.")
+    def test_timing_failure_is_listed_at_top_and_in_panel(self):
+        with patch("destiny_calculator.western_timing.calculate_western_timing", side_effect=ValueError("no sun")):
+            app = self.submit(self.new_app())
+        self.assertIn("部分命盤無法計算：西洋占星（時間主星）", [w.value for w in app.warning])
+        western_tab = next(t for t in app.tabs if t.label == "西洋占星")
+        self.assertTrue(western_tab.dataframe)
+        self.assertTrue(any("時間主星無法計算。原因：no sun" in w.value for w in western_tab.warning))
+        self.assertFalse(app.exception)
+
+    def test_whole_system_failure_reads_the_same_everywhere(self):
+        with patch("destiny_calculator.calculate_ziwei", side_effect=ValueError("Ziwei unavailable")):
+            app = self.submit(self.new_app())
+        self.assertTrue(any(w.value.startswith("部分命盤無法計算：") and "紫微斗數" in w.value for w in app.warning))
+        ziwei_tab = next(t for t in app.tabs if t.label == "紫微斗數")
+        self.assertTrue(any("Ziwei unavailable" in w.value for w in ziwei_tab.warning))
+        _, query, charts, errors = app.session_state["report"]
+        report = json.loads(export_report_json(
+            tuple(charts.values()), errors=errors, query_datetime=query, timing_years=(0, 5),
+        ))
+        self.assertEqual(report["results"]["ziwei"]["status"], "error")
+
+    @unittest.skipUnless(HAS_WESTERN, "Install western dependencies and ephemeris.")
+    def test_all_ok_shows_no_failure_banner(self):
+        app = self.submit(self.new_app())
+        self.assertFalse(any(w.value.startswith("部分命盤無法計算") for w in app.warning))
+
+    @unittest.skipUnless(HAS_WESTERN, "Install western dependencies and ephemeris.")
+    def test_sidebar_badge_and_download_label_follow_unified_status(self):
+        ok_app = self.submit(self.new_app())
+        ok_sidebar = "".join(block.value for block in ok_app.sidebar.html)
+        self.assertIn("已定盤", ok_sidebar)
+        self.assertNotIn("部分可用", ok_sidebar)
+        ok_download = next(b for b in ok_app.sidebar.get("download_button") if b.key == "report_json")
+        self.assertEqual(ok_download.proto.label, "下載合併 JSON 報告")
+
+        with patch("destiny_calculator.western_timing.calculate_western_timing", side_effect=ValueError("no sun")):
+            partial_app = self.submit(self.new_app())
+        self.assertEqual(partial_app.session_state["report"][3], {})
+        partial_sidebar = "".join(block.value for block in partial_app.sidebar.html)
+        self.assertIn("部分可用", partial_sidebar)
+        self.assertNotIn("已定盤", partial_sidebar)
+        partial_download = next(
+            b for b in partial_app.sidebar.get("download_button") if b.key == "report_json"
+        )
+        self.assertEqual(partial_download.proto.label, "下載合併 JSON 報告（部分結果）")
+        self.assertFalse(partial_app.exception)
+
+    @unittest.skipUnless(HAS_WESTERN, "Install western dependencies and ephemeris.")
+    def test_polar_birth_and_combined_western_problems_in_banner_and_panel(self):
+        def submit_polar():
+            app = self.new_app()
+            app.selectbox(key="city").set_value("手動地點").run()
+            app.text_input(key="place_name").set_value("Polar test")
+            app.text_input(key="timezone").set_value("UTC")
+            app.number_input(key="latitude").set_value(89.0)
+            app.number_input(key="longitude").set_value(0.0)
+            return self.submit(app)
+
+        polar_app = submit_polar()
+        self.assertIn("部分命盤無法計算：西洋占星（宮位）", [w.value for w in polar_app.warning])
+        self.assertIn("部分可用", "".join(block.value for block in polar_app.sidebar.html))
+        polar_download = next(
+            b for b in polar_app.sidebar.get("download_button") if b.key == "report_json"
+        )
+        self.assertEqual(polar_download.proto.label, "下載合併 JSON 報告（部分結果）")
+        western_tab = next(t for t in polar_app.tabs if t.label == "西洋占星")
+        self.assertTrue(western_tab.dataframe)
+        self.assertTrue(any("Placidus 宮位不可用" in w.value for w in western_tab.warning))
+        self.assertFalse(polar_app.exception)
+
+        with patch("destiny_calculator.western_timing.calculate_western_timing", side_effect=ValueError("no sun")):
+            both_app = submit_polar()
+        self.assertIn("部分命盤無法計算：西洋占星（宮位、時間主星）", [w.value for w in both_app.warning])
+        both_tab = next(t for t in both_app.tabs if t.label == "西洋占星")
+        self.assertTrue(any("Placidus 宮位不可用" in w.value for w in both_tab.warning))
+        self.assertTrue(any("時間主星無法計算。原因：no sun" in w.value for w in both_tab.warning))
+        self.assertFalse(both_app.exception)
+
+    @unittest.skipUnless(HAS_WESTERN, "Install western dependencies and ephemeris.")
+    def test_mixed_error_and_partial_follow_system_order(self):
+        with (
+            patch("destiny_calculator.calculate_ziwei", side_effect=ValueError("Ziwei down")),
+            patch("destiny_calculator.western_timing.calculate_western_timing", side_effect=ValueError("no sun")),
+        ):
+            app = self.submit(self.new_app())
+        self.assertIn(
+            "部分命盤無法計算：紫微斗數、西洋占星（時間主星）",
+            [w.value for w in app.warning],
+        )
+        self.assertFalse(app.exception)
+
+    def test_missing_western_chart_does_not_run_western_timing(self):
+        with (
+            patch("destiny_calculator.western._verified_files", side_effect=ValueError("missing ephemeris")),
+            patch("destiny_calculator.western_timing.calculate_western_timing") as calc_timing,
+        ):
+            app = self.submit(self.new_app())
+        calc_timing.assert_not_called()
+        banner = next(w.value for w in app.warning if w.value.startswith("部分命盤無法計算："))
+        self.assertIn("西洋占星", banner)
+        self.assertNotIn("西洋占星（", banner)
+        self.assertIn("部分可用", "".join(block.value for block in app.sidebar.html))
+        self.assertFalse(app.exception)
+
+    def test_empty_charts_report_shows_error_banner_and_fallback_tab_reason(self):
+        birth = BirthData(datetime(2000, 8, 16, 4), get_city("臺北"), "female")
+        query = birth.resolve_query_time(datetime(2026, 10, 28, 12))
+        app = self.new_app()
+        app.session_state["report"] = (birth, query, {}, {"ziwei": "Ziwei down", "bazi": ""})
+        app.run()
+        self.assertTrue(any("目前沒有可用的命盤" in e.value for e in app.error))
+        self.assertFalse(any(w.value.startswith("部分命盤無法計算") for w in app.warning))
+        self.assertIn("部分可用", "".join(block.value for block in app.sidebar.html))
+        self.assertFalse([b for b in app.sidebar.get("download_button") if b.key == "report_json"])
+        ziwei_tab = next(t for t in app.tabs if t.label == "紫微斗數")
+        bazi_tab = next(t for t in app.tabs if t.label == "八字")
+        self.assertTrue(any("紫微斗數無法計算。原因：Ziwei down" in w.value for w in ziwei_tab.warning))
+        self.assertTrue(any("八字無法計算。原因：請重新排盤。" in w.value for w in bazi_tab.warning))
         self.assertFalse(app.exception)
 
     def test_ziwei_browse_failure_keeps_the_previous_report(self):
