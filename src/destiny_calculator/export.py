@@ -13,6 +13,7 @@ from .heluo import HeluoChart
 from .jyotish import JyotishChart
 from .ninestar import NineStarChart
 from .qizheng import QizhengChart
+from .systems import SYSTEM_CATALOG, system_of
 from .time_utils import DEFAULT_FLOW_YEARS
 from .tzolkin import TzolkinChart
 from .timing import timing_bounds, timing_window
@@ -24,12 +25,6 @@ from .ziwei import _flow_forecast as _ziwei_flow_forecast
 
 
 Chart = BaziChart | ZiweiChart | WesternChart | JyotishChart | QizhengChart | HeluoChart | NineStarChart | BirthdayCardChart | TzolkinChart | ChengguChart | XiuyaoChart
-_SYSTEMS = {
-    BaziChart: "bazi", ZiweiChart: "ziwei", WesternChart: "western",
-    JyotishChart: "jyotish", QizhengChart: "qizheng", HeluoChart: "heluo",
-    NineStarChart: "ninestar", BirthdayCardChart: "birthday_card",
-    TzolkinChart: "tzolkin", ChengguChart: "chenggu", XiuyaoChart: "xiuyao",
-}
 
 
 def _value(value):
@@ -56,14 +51,11 @@ def export_report_json(
 ) -> str:
     if not charts:
         raise ValueError("At least one calculated chart is required.")
-    names = [next((name for kind, name in _SYSTEMS.items() if isinstance(c, kind)), None) for c in charts]
-    if None in names:
-        raise ValueError("Unsupported chart system.")
+    infos = [system_of(c) for c in charts]
+    names = [i.name for i in infos]
     first = charts[0]
-    timed = [c for c in charts if isinstance(c, (BaziChart, ZiweiChart))]
-    periods_requested = timing_years is not None or any(
-        isinstance(c, (JyotishChart, QizhengChart, HeluoChart)) for c in charts
-    )
+    timed = [c for c, i in zip(charts, infos) if i.uses_query]
+    periods_requested = timing_years is not None or any(i.has_periods for i in infos)
     query = query_datetime if query_datetime is not None else (
         timed[0].query_datetime if timed else first.birth.resolved_datetime if periods_requested else None
     )
@@ -87,22 +79,23 @@ def export_report_json(
     errors = errors or {}
     results = {
         name: {"status": "not_requested"}
-        for name in _SYSTEMS.values()
+        for name in SYSTEM_CATALOG
         if name in ("bazi", "ziwei", "western") or name in names or name in errors
     }
     years = DEFAULT_FLOW_YEARS if timing_years is None else timing_years
     if periods_requested:
         _, horizon = timing_bounds(query, years)
-    for chart, name in zip(charts, names):
+    for chart, info in zip(charts, infos):
+        name = info.name
         if results[name]["status"] != "not_requested":
             raise ValueError("A report cannot contain duplicate chart systems.")
         data = {f.name: _value(getattr(chart, f.name)) for f in fields(chart) if f.name not in ("birth", "periods")}
         status = "ok"
-        if isinstance(chart, BaziChart):
+        if name == "bazi":
             data["flow_forecast"] = _value(_bazi_flow_forecast(chart, bazi_years))
-        elif isinstance(chart, ZiweiChart):
+        elif name == "ziwei":
             data["flow_forecast"] = _value(_ziwei_flow_forecast(chart, ziwei_years))
-        elif isinstance(chart, WesternChart):
+        elif name == "western":
             if chart.house_status != "ok":
                 status = "partial"
             if periods_requested:
@@ -116,7 +109,7 @@ def export_report_json(
                         **{f.name: _value(getattr(timing, f.name)) for f in fields(timing) if f.name != "periods"},
                         **_value(timing_window(timing.periods, query, years)),
                     }
-        elif hasattr(chart, "periods"):
+        elif info.has_periods:
             data["timing"] = _value(timing_window(chart.periods, query, years))
         results[name] = {"status": status, "data": data}
     for name in errors:
@@ -127,7 +120,7 @@ def export_report_json(
     birth["utc_datetime"] = first.birth.utc_datetime.isoformat()
     birth["fold"] = first.birth.resolved_datetime.fold
     payload = {
-        "schema_version": "destiny-report-v1",
+        "schema_version": "destiny-report-v2",
         "generated_at": generated_at.isoformat(),
         "birth": birth,
         "query_datetime": query.isoformat() if query else None,

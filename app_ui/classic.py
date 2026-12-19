@@ -14,20 +14,12 @@ import streamlit as st
 import destiny_calculator as dc
 from app_ui.theme import badge_html, render_cards, render_plate_header
 from destiny_calculator.charts import ziwei_transformation_rows
+from destiny_calculator.systems import TIMING_LEVELS
 from destiny_calculator.timing import timing_window
 from destiny_calculator.western import SIGNS, WesternChart, format_zodiac
 from destiny_calculator.ziwei import _browse_months, _browse_years
 
 
-TIMING_LEVELS = {
-    "annual_profections": ("年度小限",),
-    "firdaria": ("法達大限", "法達小限"),
-    "releasing_fortune": ("黃道分期 · 福點", "黃道次期 · 福點"),
-    "releasing_spirit": ("黃道分期 · 精神點", "黃道次期 · 精神點"),
-    "vimshottari": ("印度大運", "印度次運", "印度細運"),
-    "qizheng": ("七政大限", "七政小限／行度"),
-    "heluo": ("河洛大運", "河洛流年"),
-}
 JYOTISH_NAMES = dict(zip(
     ("Lagna", "Sun", "Moon", "Mars", "Mercury", "Jupiter", "Venus", "Saturn", "Rahu", "Ketu"),
     ("上升", "太陽", "月亮", "火星", "水星", "木星", "金星", "土星", "羅喉", "計都"),

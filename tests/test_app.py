@@ -14,6 +14,7 @@ from destiny_calculator import (
     get_city,
 )
 from destiny_calculator.bazi import BaziRelation
+from destiny_calculator.systems import SYSTEM_CATALOG
 
 # Birthday systems need no ephemeris, so they stay available when western data is missing.
 BIRTHDAY = {"ninestar": "九星氣學", "xiuyao": "宿曜", "tzolkin": "瑪雅曆", "birthday_card": "生日小卡", "chenggu": "稱骨（需時辰）"}
@@ -25,6 +26,7 @@ HAS_WESTERN = (
 if HAS_UI:
     from streamlit.testing.v1 import AppTest
 
+    import app
     from app import _set_timeline_day, adjacent_month_query
     from app_ui import ai_ask
     from app_ui.ai_engines import Result
@@ -47,6 +49,9 @@ class AppTests(unittest.TestCase):
 
     def submit(self, app):
         return app.button(key="submit_birth").click().run()
+
+    def test_every_catalog_system_has_a_panel(self):
+        self.assertEqual({s.name for s in app.SYSTEM_SPECS}, set(SYSTEM_CATALOG))
 
     def test_conditional_fields_keep_the_draft_until_submission(self):
         app = self.new_app()

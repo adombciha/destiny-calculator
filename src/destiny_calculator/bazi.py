@@ -119,7 +119,7 @@ class BaziChart:
     flow_year: BaziPeriod
     flow_month: BaziPeriod
     engine_version: str
-    rules_version: str = "bazi-v1"
+    rule_version: str = "bazi-v1"
     relations: tuple[BaziRelation, ...] = ()
 
 

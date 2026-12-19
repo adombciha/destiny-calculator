@@ -14,7 +14,7 @@ web
 
 ## Product Purpose
 
-- **What it does:** A local, privacy-first Streamlit workbench that takes one birth input (date, minute-precision local clock time, city or custom coordinates + IANA timezone, traditional luck-calculation gender) and computes 11 destiny systems plus a cross-tradition timing timeline in one pass, with standalone SVG charts (Ziwei, BaZi, Western) and deterministic JSON exports (`destiny-report-v1`).
+- **What it does:** A local, privacy-first Streamlit workbench that takes one birth input (date, minute-precision local clock time, city or custom coordinates + IANA timezone, traditional luck-calculation gender) and computes 11 destiny systems plus a cross-tradition timing timeline in one pass, with standalone SVG charts (Ziwei, BaZi, Western) and deterministic JSON exports (`destiny-report-v2`).
 - **Why it exists:** Eliminates re-entering birth data across fragmented calculators and avoids exposing personal birth timestamps to remote web apps, while enforcing strict astronomical and calendar precision (pinned Swiss Ephemeris DE431, explicit DST fold disambiguation, exact solar-term and lunar leap-month boundaries).
 - **What success looks like (assumed):** Users complete first-chart entry in under 30 seconds without confusion around DST or timezone fields, immediately read their key natal markers (Four Pillars, Ziwei layers/transformations, Western ASC/MC) above the fold, smoothly step across time periods without losing context or tab position, and trust the output enough to archive SVG/JSON reports.
 

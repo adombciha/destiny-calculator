@@ -103,7 +103,7 @@ class WesternChart:
     swiss_ephemeris_version: str
     ephemeris_revision: str
     ephemeris_files: tuple[EphemerisFile, ...]
-    rules_version: str = "western-v1"
+    rule_version: str = "western-v1"
     zodiac: str = "tropical"
     house_system: str = "Placidus"
     aspect_orb_degrees: float = 6.0

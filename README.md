@@ -106,7 +106,7 @@ print(chart.flow_year.pillar.gan_zhi, chart.flow_month.pillar.gan_zhi)
 
 每柱包含 `gan_zhi`、`hidden_stems`、`elements`、`stem_ten_god` 與 `hidden_ten_gods`。十神一律相對本命日干，日柱天干與自身的關係為比肩；未提供旺衰或五行加權評分。
 
-`luck_periods` 列出支援查詢範圍內的大運；`current_luck` 在起運前為 `None`。大運、流年及流月均包含 `starts_at` 與 `ends_at`，以開始包含、結束不包含的區間表示。`luck_start_offset` 依序為起運年、月、日、小時，`engine_version` 與 `rules_version` 記錄計算基線。
+`luck_periods` 列出支援查詢範圍內的大運；`current_luck` 在起運前為 `None`。大運、流年及流月均包含 `starts_at` 與 `ends_at`，以開始包含、結束不包含的區間表示。`luck_start_offset` 依序為起運年、月、日、小時，`engine_version` 與 `rule_version` 記錄計算基線。
 
 計算採以下固定規則：
 
@@ -157,7 +157,7 @@ print(chart.flow_month.starts_at.isoformat(), chart.flow_month.ends_at.isoformat
 - 出生與查詢使用出生地的當地民用日期、時辰，不校正真太陽時；23 時使用引擎 `forward` 晚子時安星規則。生在閏月十六日起的 23 時，引擎不做閏月修正，本程式改以次日子時排盤，命宮、身宮與按月安的星曜因此取次月，與子斗一致；`lunar_date` 仍是實際出生日。
 - 支援出生日期 **1900-01-31 至 2099-12-31**；早於引擎農曆資料起點、超出十二個大限的查詢，均明確拋出 `ValueError`。
 - 查詢時區歧義沿用 `calculate_ziwei(..., fold=1)`；省略查詢時使用出生地目前時刻。
-- 每次傳入完整固定設定，避免外部引擎設定影響四化或亮度，並記錄 `engine_version` 與 `rules_version`。
+- 每次傳入完整固定設定，避免外部引擎設定影響四化或亮度，並記錄 `engine_version` 與 `rule_version`。
 - 已納入 iztro 2.6.1 的酉宮太陽、太陰、七殺亮度修正，另以附有 MIT 授權及固定來源版本的完整十二地支資料列，補充 40 顆輔雜曜的亮度；沒有依個人出生日期硬填答案。
 - 與使用者提供的文墨本命參考逐欄核對：70 個主輔雜曜的位置／名稱、60 項亮度、十二宮干支與身宮、命主／身主／子斗、大限歲數、流年／小限歲數及各組十二神一致。這個結果只代表該參考案例，不代表其他日期、流派或流年流月已全面相容。
 - 出生時刻若僅為估計，計算結果也應視為對應該估計值；起運日期及小時不代表能確認到相同精度。命理格局、八字貴人及文字解讀尚未自動產生。
@@ -190,7 +190,7 @@ western_svg = render_western_svg(western)
 report_json = export_report_json((bazi, ziwei, western))
 ```
 
-渲染函式回傳獨立 SVG 字串，匯出函式回傳 UTF-8 JSON 字串，不自行寫入檔案。`export_chart_json(chart)` 可匯出單盤；合併報告會拒絕出生資料不同、重複系統或中式查詢時刻不一致的資料。`destiny-report-v1` 保留 UTC、IANA 時區、原始民用輸入、各系統狀態、規則版本、四化層、原始角度及星曆識別。純西洋本命匯出沒有運程查詢時刻，該欄為 null。
+渲染函式回傳獨立 SVG 字串，匯出函式回傳 UTF-8 JSON 字串，不自行寫入檔案。`export_chart_json(chart)` 可匯出單盤；合併報告會拒絕出生資料不同、重複系統或中式查詢時刻不一致的資料。`destiny-report-v2` 保留 UTC、IANA 時區、原始民用輸入、各系統狀態、規則版本、四化層、原始角度及星曆識別。純西洋本命匯出沒有運程查詢時刻，該欄為 null。
 
 西洋使用回歸黃道、地心視位置、Placidus、十天體；相位為合／六分／四分／三分／對分，統一容許度 6°，不包含 ASC／MC 相位。UTC 透過 Swiss Ephemeris 轉為 TT／UT1；1972 年前及遠期日期沿用引擎時間模型，不能視為實測地球自轉資料。高緯度宮位無解時保留天體及相位，宮頭／角點／落宮留空，JSON 狀態為 partial，不改用其他宮位制。
 
