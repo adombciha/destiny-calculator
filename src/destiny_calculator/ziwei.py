@@ -187,9 +187,16 @@ def _period(item: HoroscopeItem, start: date, end: date, zone: tzinfo) -> ZiweiP
 
 
 def _natal_chart(birth: BirthData) -> FunctionalAstrolabe:
+    day = birth.local_datetime.date()
+    hour_index = time_to_index(birth.local_datetime.hour)
+    lunar = solar_to_lunar(day)
+    if hour_index == 12 and lunar.is_leap and lunar.lunar_day > 15:
+        # izthon skips its leap-month fix for late zi (time_index 12); with
+        # day_divide="forward" late zi on D is the zi hour of D+1, which it does fix (#17).
+        day, hour_index = day + timedelta(days=1), 0
     return by_solar(
-        birth.local_datetime.date().isoformat(),
-        time_to_index(birth.local_datetime.hour),
+        day.isoformat(),
+        hour_index,
         "男" if birth.gender == "male" else "女",
         fix_leap=True,
         language="zh-TW",
@@ -329,7 +336,8 @@ def calculate_ziwei(
     if not 0 <= horoscope.decadal.index < 12:
         raise ValueError("Ziwei query exceeds the engine's twelve decadal cycles.")
 
-    birth_lunar = natal.raw_dates["lunar_date"]
+    # Late zi after a leap day 15 builds the chart from D+1, so read the real birth date here.
+    birth_lunar = solar_to_lunar(birth.local_datetime.date())
     year_gan, year_zhi = natal.raw_dates["chinese_date"].yearly
     year_stem = "甲乙丙丁戊己庚辛壬癸".index(year_gan)
     year_branch = BRANCHES.index(year_zhi)
@@ -358,7 +366,7 @@ def calculate_ziwei(
     )
     return ZiweiChart(
         birth=birth,
-        lunar_date=natal.lunar_date.translate(TRADITIONAL),
+        lunar_date=birth_lunar.to_chinese().translate(TRADITIONAL),
         soul=soul,
         soul_by_palace=natal.soul,  # izthon default: from the Ming palace branch
         body=natal.body,
