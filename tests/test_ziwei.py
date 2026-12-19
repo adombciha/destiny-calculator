@@ -56,7 +56,7 @@ class ZiweiTests(unittest.TestCase):
         }
         self.assertEqual(mutagens, {"祿": "太陽", "權": "武曲", "科": "太陰", "忌": "天同"})
         self.assertEqual(chart.engine_version, "0.2.0")
-        self.assertEqual(chart.rules_version, "ziwei-reference-v2")
+        self.assertEqual(chart.rule_version, "ziwei-reference-v2")
 
     def test_reference_z02_flows(self):
         chart = calculate_ziwei(self.birth, datetime(2023, 8, 19, 3, 12))

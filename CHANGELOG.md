@@ -11,6 +11,10 @@
 - 紫微命主兩派並列：`ZiweiChart.soul_by_palace` 是按命宮地支取的命主星（izthon 預設），原本的 `soul` 仍按生年地支（reference-v2）。命盤 SVG 表頭顯示「命主：年支…／命宮…」，JSON 報告同時包含兩者。
 - 八字自動標出合沖刑害。新增 `find_bazi_relations()` 與 `BaziRelation`（種類、柱位、干支字）。`BaziChart.relations` 是本命四柱之間的關係；大運、流年、流月（含流年預測清單）的 `BaziPeriod.relations` 是該期間柱與本命四柱之間的關係。單盤與合併 JSON 報告都包含這些關係，Streamlit 八字頁在四柱表下方逐行列出。三合局、三會須三支齊全；不判斷合化，不列相破、半合、拱合、暗合。由 multi-agents-orch 試點產出，經人工審查。
 
+### Changed
+
+- 匯出格式升為 `destiny-report-v2`。八字、紫微、西洋的 `rules_version` 欄位改名為 `rule_version`，命盤物件與 JSON 都一樣，沒有保留舊名稱；讀 v1 報告的程式要改欄位名。各系統的特性（是否隨查詢時刻變動、是否有運限期間、運限層級名稱）集中在 `destiny_calculator.systems`，`export.py`、`app.py` 與 `app_ui/classic.py` 不再各自維護一份（#14）。
+
 ### Fixed
 
 - 紫微：閏月十六日起（含閏月最後一天）23 時出生，命宮、身宮與按月安的星曜改取次月。原本引擎在晚子時不做閏月修正，同一張盤的子斗用次月、命宮用本月，兩者互相矛盾。現在程式以次日子時排盤；閏月十五日及之前、非閏月與其他時辰的結果不變，`lunar_date` 仍顯示實際出生日，流年、流月預測也一併套用（#17）。

@@ -10,15 +10,21 @@ from destiny_calculator import (
     BirthData,
     BirthPlace,
     calculate_bazi,
+    calculate_birthday_card,
+    calculate_chenggu,
     calculate_heluo,
     calculate_jyotish,
+    calculate_ninestar,
     calculate_qizheng,
+    calculate_tzolkin,
     calculate_western,
+    calculate_xiuyao,
     calculate_ziwei,
     export_chart_json,
     export_report_json,
     get_city,
 )
+from destiny_calculator.systems import system_of
 
 
 EPHEMERIS = Path(__file__).resolve().parents[1] / "data" / "ephemeris"
@@ -43,7 +49,7 @@ class ExportTests(unittest.TestCase):
         self.assertEqual(report["birth"]["place"]["timezone"], "Asia/Taipei")
         self.assertEqual(report["query_datetime"], "2026-10-28T12:00:00+08:00")
         bazi = report["results"]["bazi"]["data"]
-        self.assertEqual(bazi["rules_version"], "bazi-v1")
+        self.assertEqual(bazi["rule_version"], "bazi-v1")
         forecast = bazi["flow_forecast"]
         self.assertEqual(forecast["starts_at"], report["query_datetime"])
         self.assertEqual(forecast["ends_at"], "2031-10-28T12:00:00+08:00")
@@ -247,6 +253,34 @@ class ExportTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "same birth data and query instant"):
             export_report_json((self.bazi, heluo), query_datetime=query + timedelta(seconds=1))
 
+    def test_every_system_exports_with_catalog_name_and_rule_version(self):
+        charts = [
+            self.bazi, self.ziwei, calculate_heluo(self.birth), calculate_ninestar(self.birth),
+            calculate_xiuyao(self.birth), calculate_tzolkin(self.birth),
+            calculate_birthday_card(self.birth), calculate_chenggu(self.birth),
+        ]
+        if HAS_WESTERN:
+            charts += [
+                calculate(self.birth, ephemeris_path=EPHEMERIS)
+                for calculate in (calculate_western, calculate_jyotish, calculate_qizheng)
+            ]
+        options = dict(query_datetime=self.bazi.query_datetime, timing_years=(2, 1))
+        raw = export_report_json(tuple(charts), **options)
+        report = json.loads(raw)
+        self.assertEqual(report["schema_version"], "destiny-report-v2")
+        self.assertNotIn("rules_version", raw)
+        for chart in charts:
+            info = system_of(chart)
+            with self.subTest(name=info.name):
+                result = report["results"][info.name]
+                self.assertIn(result["status"], ("ok", "partial"))
+                data = result["data"]
+                self.assertNotIn("rules_version", data)
+                self.assertEqual(data["rule_version"], chart.rule_version)
+                self.assertEqual("timing" in data, info.has_periods or info.name == "western")
+                single = json.loads(export_chart_json(chart, **options))
+                self.assertEqual(single["results"][info.name], result)
+
     def test_rejects_mixed_births_queries_duplicates_and_conflicting_errors(self):
         others = (
             replace(self.ziwei, query_datetime=self.ziwei.query_datetime + timedelta(seconds=1)),
@@ -258,6 +292,60 @@ class ExportTests(unittest.TestCase):
                 export_report_json((self.bazi, other))
         with self.assertRaises(ValueError):
             export_report_json((self.bazi,), errors={"bazi": "conflicting status"})
+
+    def test_natal_only_and_bazi_ziwei_reports_handle_query_and_timing(self):
+        for kwargs in ({}, {"timing_years": (1, 1)}):
+            with self.subTest(kwargs=kwargs):
+                report = json.loads(export_report_json((self.bazi, self.ziwei), **kwargs))
+                self.assertEqual(report["schema_version"], "destiny-report-v2")
+                self.assertNotIn("timing", report["results"]["bazi"]["data"])
+                self.assertNotIn("timing", report["results"]["ziwei"]["data"])
+
+        ninestar = calculate_ninestar(self.birth)
+        natal_report = json.loads(export_chart_json(ninestar))
+        self.assertEqual(natal_report["schema_version"], "destiny-report-v2")
+        self.assertIsNone(natal_report["query_datetime"])
+        self.assertNotIn("timing", natal_report["results"]["ninestar"]["data"])
+
+        heluo = calculate_heluo(self.birth)
+        heluo_report = json.loads(export_chart_json(heluo))
+        self.assertEqual(heluo_report["query_datetime"], self.birth.resolved_datetime.isoformat())
+        self.assertIn("timing", heluo_report["results"]["heluo"]["data"])
+
+        if HAS_WESTERN:
+            western = calculate_western(self.birth, ephemeris_path=EPHEMERIS)
+            western_report = json.loads(export_chart_json(western))
+            self.assertEqual(western_report["schema_version"], "destiny-report-v2")
+            self.assertIsNone(western_report["query_datetime"])
+            data = western_report["results"]["western"]["data"]
+            self.assertNotIn("timing", data)
+            self.assertNotIn("rules_version", data)
+            self.assertEqual(data["rule_version"], "western-v1")
+
+    def test_results_preserve_catalog_key_order_and_error_validation(self):
+        heluo = calculate_heluo(self.birth)
+        xiuyao = calculate_xiuyao(self.birth)
+        report = json.loads(export_report_json((xiuyao, heluo, self.ziwei, self.bazi)))
+        self.assertEqual(
+            list(report["results"]),
+            ["bazi", "ziwei", "western", "heluo", "xiuyao"],
+        )
+
+        with self.assertRaisesRegex(ValueError, r"^Unsupported chart system\.$"):
+            export_report_json((object(),))
+        with self.assertRaisesRegex(ValueError, r"^A report cannot contain duplicate chart systems\.$"):
+            export_report_json((heluo, heluo))
+        with self.assertRaisesRegex(
+            ValueError, r"^Errors must name a supported system without a successful chart\.$"
+        ):
+            export_report_json((self.bazi,), errors={"unknown_system": "boom"})
+
+        partial = json.loads(export_report_json((self.bazi,), errors={"heluo": "failed"}))
+        self.assertEqual(partial["results"]["heluo"], {"status": "error"})
+        self.assertEqual(
+            partial["errors"],
+            [{"system": "heluo", "code": "calculation_failed", "message": "failed"}],
+        )
 
     def test_rejects_empty_invalid_time_and_nonfinite_data(self):
         for charts in ((), (object(),)):
@@ -288,7 +376,7 @@ class ExportTests(unittest.TestCase):
         known = {
             "birth", "query_datetime", "year", "month", "day", "hour",
             "luck_forward", "luck_start_offset", "luck_starts_at", "luck_periods",
-            "current_luck", "flow_year", "flow_month", "engine_version", "rules_version",
+            "current_luck", "flow_year", "flow_month", "engine_version", "rule_version",
             "pillar", "starts_at", "ends_at",
         }
         extra = [f.name for f in fields(obj) if f.name not in known]
@@ -309,7 +397,7 @@ class ExportTests(unittest.TestCase):
         self.assertTrue(expected_natal)
 
         for raw, report in ((single_raw, single), (combined_raw, combined)):
-            self.assertEqual(report["schema_version"], "destiny-report-v1")
+            self.assertEqual(report["schema_version"], "destiny-report-v2")
             self.assertEqual(report["results"]["bazi"]["status"], "ok")
             bazi = report["results"]["bazi"]["data"]
             self.assertEqual(bazi[chart_field], expected_natal)

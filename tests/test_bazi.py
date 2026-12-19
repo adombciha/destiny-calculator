@@ -90,7 +90,7 @@ class BaziTests(unittest.TestCase):
         self.assertEqual(chart.flow_month.starts_at.isoformat(), "2026-10-08T14:29:17+08:00")
         self.assertEqual(chart.flow_month.ends_at.isoformat(), "2026-11-07T17:52:05+08:00")
         self.assertEqual(chart.engine_version, "1.4.8")
-        self.assertEqual(chart.rules_version, "bazi-v1")
+        self.assertEqual(chart.rule_version, "bazi-v1")
 
     def test_spring_boundary_changes_year_and_month_at_exact_second(self):
         before = calculate_bazi(self.birth, datetime(2026, 2, 4, 4, 2, 7))

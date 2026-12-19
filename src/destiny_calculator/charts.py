@@ -226,7 +226,7 @@ def render_ziwei_svg(chart: ZiweiChart, *, layers=("natal",)) -> str:
         [
             "本命四化保留於星曜旁；運程不覆蓋本命。",
             f"引擎 izthon {chart.engine_version}",
-            f"規則 {chart.rules_version}　版面 ziwei-svg-v1",
+            f"規則 {chart.rule_version}　版面 ziwei-svg-v1",
         ]
     )
     summary_lines = [part for value in summary for part in _wrap(value)]
@@ -411,7 +411,7 @@ def render_bazi_svg(chart: BaziChart) -> str:
         svg,
         24,
         height - 35,
-        f"引擎 lunar-python {chart.engine_version}　規則 {chart.rules_version}　版面 bazi-svg-v1",
+        f"引擎 lunar-python {chart.engine_version}　規則 {chart.rule_version}　版面 bazi-svg-v1",
         size=14,
     )
     _text(
@@ -604,7 +604,7 @@ def render_western_svg(chart: WesternChart) -> str:
         svg,
         24,
         height - 78,
-        f"pyswisseph {chart.engine_version}／Swiss Ephemeris {chart.swiss_ephemeris_version}　規則 {chart.rules_version}　版面 western-svg-v1",
+        f"pyswisseph {chart.engine_version}／Swiss Ephemeris {chart.swiss_ephemeris_version}　規則 {chart.rule_version}　版面 western-svg-v1",
         size=14,
     )
     _text(svg, 24, height - 52, "星曆來源版本：" + chart.ephemeris_revision, size=14)

@@ -10,7 +10,7 @@ from typing import Literal
 import streamlit as st
 
 from app_ui import ai_ask, birthday, classic
-from app_ui.classic import TIMING_LEVELS, RenderContext, timing_label, timing_panel, timing_stamp
+from app_ui.classic import RenderContext, timing_label, timing_panel, timing_stamp
 from app_ui.classic import format_time as _format
 from app_ui.theme import (
     ACCENT_CINNABAR,
@@ -25,6 +25,7 @@ from app_ui.theme import (
     render_sidebar_profile,
 )
 from destiny_calculator.ai_brief import DEFAULT_TOPIC, TOPICS
+from destiny_calculator.systems import SYSTEM_CATALOG, TIMING_LEVELS
 from destiny_calculator import (
     AmbiguousTimeError,
     BaziChart,
@@ -65,8 +66,6 @@ class SystemSpec:
     group: Literal["hour", "birthday"]
     calculate: Callable
     render: Callable
-    natal_only: bool = True
-    timeline: bool = False
 
 
 def _with_query(calculator):
@@ -82,12 +81,12 @@ def _ephemeris(calculator):
 
 
 SYSTEM_SPECS = (
-    SystemSpec("ziwei", "紫微斗數", "hour", _with_query(calculate_ziwei), classic.ziwei, natal_only=False),
-    SystemSpec("bazi", "八字", "hour", _with_query(calculate_bazi), classic.bazi, natal_only=False),
+    SystemSpec("ziwei", "紫微斗數", "hour", _with_query(calculate_ziwei), classic.ziwei),
+    SystemSpec("bazi", "八字", "hour", _with_query(calculate_bazi), classic.bazi),
     SystemSpec("western", "西洋占星", "hour", _ephemeris(calculate_western), classic.western),
-    SystemSpec("jyotish", "印度占星", "hour", _ephemeris(calculate_jyotish), classic.jyotish, timeline=True),
-    SystemSpec("qizheng", "七政四餘", "hour", _ephemeris(calculate_qizheng), classic.qizheng, timeline=True),
-    SystemSpec("heluo", "河洛理數", "hour", _natal(calculate_heluo), classic.heluo, timeline=True),
+    SystemSpec("jyotish", "印度占星", "hour", _ephemeris(calculate_jyotish), classic.jyotish),
+    SystemSpec("qizheng", "七政四餘", "hour", _ephemeris(calculate_qizheng), classic.qizheng),
+    SystemSpec("heluo", "河洛理數", "hour", _natal(calculate_heluo), classic.heluo),
     SystemSpec("ninestar", "九星氣學", "birthday", _natal(calculate_ninestar), birthday.ninestar),
     SystemSpec("xiuyao", "宿曜", "birthday", _natal(calculate_xiuyao), birthday.xiuyao),
     SystemSpec("tzolkin", "瑪雅曆", "birthday", _natal(calculate_tzolkin), birthday.tzolkin),
@@ -103,7 +102,7 @@ def calculate_results(birth, query, *, natal_charts=None):
     charts, errors = {}, {}
     for spec in SYSTEM_SPECS:
         try:
-            if spec.natal_only and natal_charts and spec.name in natal_charts:
+            if not SYSTEM_CATALOG[spec.name].uses_query and natal_charts and spec.name in natal_charts:
                 charts[spec.name] = natal_charts[spec.name]
             else:
                 charts[spec.name] = spec.calculate(birth, query)
@@ -510,8 +509,7 @@ def _render_rules_expander(charts, timing):
             if name in charts:
                 chart = charts[name]
                 engine = getattr(chart, "engine_version", None)
-                rules = chart.rules_version if hasattr(chart, "rules_version") else chart.rule_version
-                st.write(f"{label}｜" + (f"引擎 {engine}｜" if engine else "") + f"規則 {rules}")
+                st.write(f"{label}｜" + (f"引擎 {engine}｜" if engine else "") + f"規則 {chart.rule_version}")
         if timing:
             st.write(f"西洋時間主星｜規則 {timing.rule_version}")
         st.caption(
@@ -642,7 +640,8 @@ def main():
                         st.warning(f"{spec.label}無法計算。原因：{errors.get(spec.name, '請重新排盤。')}")
     with tabs[-2]:
         periods = tuple(
-            p for spec in SYSTEM_SPECS if spec.timeline and spec.name in charts for p in charts[spec.name].periods
+            p for spec in SYSTEM_SPECS
+            if SYSTEM_CATALOG[spec.name].has_periods and spec.name in charts for p in charts[spec.name].periods
         )
         _timeline(birth, query, flow_years, periods + timing.periods if timing else periods)
     with tabs[-1]:

@@ -168,6 +168,12 @@ class WesternTests(unittest.TestCase):
         self.assertEqual(len(root.findall(".//*[@data-house-index]")), 12)
         self.assertNotAlmostEqual((self.chart.house_cusps[1] - self.chart.house_cusps[0]) % 360, 30)
 
+    def test_western_chart_and_svg_use_rule_version_without_legacy_alias(self):
+        self.assertEqual(self.chart.rule_version, "western-v1")
+        self.assertFalse(hasattr(self.chart, "rules_version"))
+        text = "".join(ET.fromstring(render_western_svg(self.chart)).itertext())
+        self.assertIn("規則 western-v1", text)
+
     def test_missing_optional_dependency_is_an_actionable_error(self):
         import builtins
 

@@ -92,7 +92,7 @@ class ZiweiChart:
     flow_year: ZiweiPeriod
     flow_month: ZiweiPeriod
     engine_version: str
-    rules_version: str = "ziwei-reference-v2"
+    rule_version: str = "ziwei-reference-v2"
 
 
 def _chart_config() -> dict:

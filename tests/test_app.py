@@ -14,6 +14,7 @@ from destiny_calculator import (
     get_city,
 )
 from destiny_calculator.bazi import BaziRelation
+from destiny_calculator.systems import SYSTEM_CATALOG, TIMING_LEVELS
 
 # Birthday systems need no ephemeris, so they stay available when western data is missing.
 BIRTHDAY = {"ninestar": "九星氣學", "xiuyao": "宿曜", "tzolkin": "瑪雅曆", "birthday_card": "生日小卡", "chenggu": "稱骨（需時辰）"}
@@ -25,6 +26,7 @@ HAS_WESTERN = (
 if HAS_UI:
     from streamlit.testing.v1 import AppTest
 
+    import app
     from app import _set_timeline_day, adjacent_month_query
     from app_ui import ai_ask
     from app_ui.ai_engines import Result
@@ -47,6 +49,27 @@ class AppTests(unittest.TestCase):
 
     def submit(self, app):
         return app.button(key="submit_birth").click().run()
+
+    def test_every_catalog_system_has_a_panel(self):
+        self.assertEqual({s.name for s in app.SYSTEM_SPECS}, set(SYSTEM_CATALOG))
+        self.assertIs(app.TIMING_LEVELS, TIMING_LEVELS)
+        for spec in app.SYSTEM_SPECS:
+            self.assertFalse(hasattr(spec, "natal_only"))
+            self.assertFalse(hasattr(spec, "timeline"))
+
+    def test_calculate_results_reuses_natal_charts_and_recalculates_query_systems(self):
+        birth = BirthData(datetime(2000, 8, 16, 4), get_city("臺北"), "female")
+        first_query = birth.resolve_query_time(datetime(2026, 10, 28, 12))
+        second_query = birth.resolve_query_time(datetime(2027, 5, 1, 12))
+        first_charts, _ = app.calculate_results(birth, first_query)
+        second_charts, _ = app.calculate_results(birth, second_query, natal_charts=first_charts)
+        for name, chart in first_charts.items():
+            with self.subTest(name=name):
+                if SYSTEM_CATALOG[name].uses_query:
+                    self.assertIsNot(second_charts[name], chart)
+                    self.assertEqual(second_charts[name].query_datetime, second_query)
+                else:
+                    self.assertIs(second_charts[name], chart)
 
     def test_conditional_fields_keep_the_draft_until_submission(self):
         app = self.new_app()
