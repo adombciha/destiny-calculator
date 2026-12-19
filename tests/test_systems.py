@@ -1,10 +1,11 @@
 import importlib.util
 import unittest
-from dataclasses import fields
+from dataclasses import FrozenInstanceError, fields
 from datetime import datetime, timedelta
 from pathlib import Path
 
 from destiny_calculator import (
+    BaziChart,
     BirthData,
     calculate_heluo,
     calculate_jyotish,
@@ -54,6 +55,39 @@ class SystemCatalogTests(unittest.TestCase):
             with self.subTest(name=info.name):
                 self.assertEqual(info.has_periods, "periods" in names)
                 self.assertEqual(info.uses_query, "query_datetime" in names)
+
+    def test_catalog_order_rule_version_and_immutability(self):
+        self.assertEqual(
+            list(SYSTEM_CATALOG),
+            [
+                "bazi", "ziwei", "western", "jyotish", "qizheng", "heluo",
+                "ninestar", "birthday_card", "tzolkin", "chenggu", "xiuyao",
+            ],
+        )
+        seen_types = set()
+        method_count = 0
+        for key, info in SYSTEM_CATALOG.items():
+            with self.subTest(name=key):
+                self.assertEqual(info.name, key)
+                self.assertNotIn(info.chart_type, seen_types)
+                seen_types.add(info.chart_type)
+                field_names = {f.name for f in fields(info.chart_type)}
+                self.assertIn("rule_version", field_names)
+                self.assertNotIn("rules_version", field_names)
+                self.assertFalse(hasattr(info.chart_type, "rules_version"))
+                with self.assertRaises(FrozenInstanceError):
+                    info.name = "mutated"
+                with self.assertRaises(TypeError):
+                    info.timing_levels["mutated"] = ("x",)
+                method_count += len(info.timing_levels)
+                for method, names in info.timing_levels.items():
+                    self.assertEqual(TIMING_LEVELS[method], names)
+        self.assertEqual(method_count, len(TIMING_LEVELS))
+
+    def test_system_of_rejects_none_and_chart_class(self):
+        for bad in (None, BaziChart):
+            with self.subTest(bad=bad), self.assertRaisesRegex(ValueError, r"^Unsupported chart system\.$"):
+                system_of(bad)
 
 
 if __name__ == "__main__":

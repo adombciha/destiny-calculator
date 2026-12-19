@@ -167,3 +167,10 @@ class ChartTests(unittest.TestCase):
         for layers in ((), ("yearly",), ("natal", "natal"), ("natal", "invalid")):
             with self.subTest(layers=layers), self.assertRaises(ValueError):
                 render_ziwei_svg(self.ziwei, layers=layers)
+
+    def test_svg_footer_uses_rule_version_without_legacy_alias(self):
+        for chart, renderer in ((self.bazi, render_bazi_svg), (self.ziwei, render_ziwei_svg)):
+            with self.subTest(chart=type(chart).__name__):
+                self.assertFalse(hasattr(chart, "rules_version"))
+                text = "".join(ET.fromstring(renderer(chart)).itertext())
+                self.assertIn(f"規則 {chart.rule_version}", text)
