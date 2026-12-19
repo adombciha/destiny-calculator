@@ -120,6 +120,37 @@ class SystemStatusTests(unittest.TestCase):
     def test_western_with_houses_and_no_timing_error_is_ok(self):
         self.assertEqual(system_status(self.fake_western("ok")).state, "ok")
 
+    def test_status_error_defaults_reason_and_is_immutable(self):
+        status = system_status(None)
+        self.assertEqual((status.state, status.error, dict(status.problems)), ("error", "", {}))
+        with self.assertRaises(FrozenInstanceError):
+            status.state = "ok"
+        with self.assertRaises(TypeError):
+            status.problems["x"] = "y"
+        with self.assertRaises(TypeError):
+            PART_LABELS["x"] = "y"
+
+    def test_western_partial_status_for_single_failed_part(self):
+        houses_only = system_status(self.fake_western("unavailable"))
+        self.assertEqual(houses_only.state, "partial")
+        self.assertIsNone(houses_only.error)
+        self.assertEqual(dict(houses_only.problems), {"houses": "此地點與時刻的 Placidus 宮位不可用。"})
+        with self.assertRaises(TypeError):
+            houses_only.problems["timing"] = "mutated"
+
+        timing_only = system_status(self.fake_western("ok"), timing_error="no sun")
+        self.assertEqual(timing_only.state, "partial")
+        self.assertIsNone(timing_only.error)
+        self.assertEqual(dict(timing_only.problems), {"timing": "no sun"})
+
+    def test_non_western_chart_ignores_error_and_timing_error(self):
+        birth = BirthData(datetime(2000, 8, 16, 4), get_city("臺北"), "female")
+        chart = calculate_bazi(birth, datetime(2026, 10, 28, 12))
+        status = system_status(chart, error="ignored", timing_error="ignored")
+        self.assertEqual(status.state, "ok")
+        self.assertIsNone(status.error)
+        self.assertEqual(dict(status.problems), {})
+
 
 if __name__ == "__main__":
     unittest.main()
