@@ -14,6 +14,7 @@ from destiny_calculator import (
     get_city,
     render_ziwei_svg,
 )
+from destiny_calculator import ziwei
 from destiny_calculator.ziwei import _browse_months, _browse_years
 
 
@@ -191,17 +192,63 @@ class ZiweiTests(unittest.TestCase):
         self.assertNotEqual(placements[0], placements[1])
         self.assertEqual(placements[1], placements[2])
 
-    def test_leap_birth_after_fifteenth_and_late_zi_exception(self):
-        charts = []
-        for local in (
-            datetime(2023, 4, 5, 12), datetime(2023, 4, 6, 12),
-            datetime(2023, 4, 5, 23), datetime(2023, 4, 6, 23),
-        ):
-            birth = BirthData(local, self.taipei, "female")
-            chart = calculate_ziwei(birth, local)
-            charts.append(next(p.gan_zhi for p in chart.palaces if p.name == "命宮"))
-        self.assertEqual(charts[2], charts[3])
-        self.assertNotEqual(charts[0], charts[1])
+    def _ziwei(self, local):
+        return calculate_ziwei(BirthData(local, self.taipei, "female"), local)
+
+    @staticmethod
+    def _ming(chart):
+        return next(p.gan_zhi for p in chart.palaces if p.name == "命宮")
+
+    @staticmethod
+    def _layout(chart):
+        return [[p.gan_zhi, [s.name for s in p.major_stars]] for p in chart.palaces]
+
+    def test_leap_birth_after_fifteenth_uses_next_month_at_every_hour(self):
+        noon_15, noon_16 = (self._ziwei(datetime(2023, 4, d, 12)) for d in (5, 6))
+        self.assertNotEqual(self._ming(noon_15), self._ming(noon_16))
+        # Day 15 is still the current month, even at late zi.
+        late_15 = self._ziwei(datetime(2023, 4, 5, 23))
+        self.assertEqual(self._ming(late_15), self._ming(self._ziwei(datetime(2023, 4, 5, 0))))
+        self.assertEqual((self._ming(late_15), late_15.zi_dou), ("乙卯", "亥"))
+        # Day 16 at late zi must agree with the next day's early zi.
+        late_16 = self._ziwei(datetime(2023, 4, 6, 23))
+        early_17 = self._ziwei(datetime(2023, 4, 7, 0))
+        for chart in (late_16, early_17):
+            self.assertEqual((self._ming(chart), chart.zi_dou), ("丙辰", "戌"))
+        self.assertEqual(self._layout(late_16), self._layout(early_17))
+
+    def test_late_zi_after_leap_fifteenth_matches_next_midnight(self):
+        evening = self._ziwei(datetime(2020, 6, 11, 21))
+        self.assertEqual((self._ming(evening), evening.zi_dou), ("癸未", "未"))
+        late = self._ziwei(datetime(2020, 6, 11, 23))
+        self.assertEqual((self._ming(late), late.zi_dou, late.five_elements_class), ("壬午", "申", "木三局"))
+        self.assertEqual(self._layout(late), self._layout(self._ziwei(datetime(2020, 6, 12, 0))))
+        self.assertEqual(late.lunar_date, "二〇二〇年閏四月二十")
+
+    def test_late_zi_on_last_day_of_leap_month_moves_to_next_month(self):
+        late = self._ziwei(datetime(2020, 6, 20, 23))
+        next_midnight = self._ziwei(datetime(2020, 6, 21, 0))
+        self.assertEqual((self._ming(late), late.zi_dou), ("壬午", "申"))
+        self.assertEqual(self._layout(late), self._layout(next_midnight))
+        self.assertEqual(late.lunar_date, "二〇二〇年閏四月廿九")
+
+    def test_late_zi_outside_leap_month_is_unchanged(self):
+        for local, day in ((datetime(2000, 8, 16, 23), "2000-08-16"), (datetime(2023, 4, 5, 23), "2023-04-05")):
+            with self.subTest(local=local):
+                chart = self._ziwei(local)
+                direct = by_solar(
+                    day, 12, "女", fix_leap=True, language="zh-TW",
+                    config=ziwei._chart_config(), plate="sky",
+                )
+                self.assertEqual(self._layout(chart), [
+                    [p.heavenly_stem + p.earthly_branch, [s.name for s in p.major_stars]]
+                    for p in direct.palaces
+                ])
+                self.assertEqual(chart.lunar_date, direct.lunar_date.translate(ziwei.TRADITIONAL))
+                self.assertEqual(
+                    (chart.soul_by_palace, chart.body, chart.five_elements_class),
+                    (direct.soul, direct.body, direct.five_elements_class),
+                )
 
     def test_birth_date_range_and_long_query_rejection(self):
         birth = BirthData(datetime(1900, 1, 30), self.taipei, "female")
