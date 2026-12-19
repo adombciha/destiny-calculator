@@ -13,6 +13,7 @@
 
 ### Fixed
 
+- 紫微：閏月十六日起（含閏月最後一天）23 時出生，命宮、身宮與按月安的星曜改取次月。原本引擎在晚子時不做閏月修正，同一張盤的子斗用次月、命宮用本月，兩者互相矛盾。現在程式以次日子時排盤；閏月十五日及之前、非閏月與其他時辰的結果不變，`lunar_date` 仍顯示實際出生日，流年、流月預測也一併套用（#17）。
 - sdist 新增 `MANIFEST.in`，納入 `tests/fixtures/*.json`（含 `western_reference.json`）。從解開的 sdist 執行測試時，不再因缺少西洋參考資料而失敗（#4）。`PLAN.md` 與 `data/ephemeris/` 不會進入 sdist。
 
 ### Tests
