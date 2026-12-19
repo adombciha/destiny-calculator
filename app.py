@@ -9,7 +9,7 @@ from typing import Literal
 
 import streamlit as st
 
-from app_ui import birthday, classic
+from app_ui import ai_ask, birthday, classic
 from app_ui.classic import TIMING_LEVELS, RenderContext, timing_label, timing_panel, timing_stamp
 from app_ui.classic import format_time as _format
 from app_ui.theme import (
@@ -24,6 +24,7 @@ from app_ui.theme import (
     render_plate_header,
     render_sidebar_profile,
 )
+from destiny_calculator.ai_brief import DEFAULT_TOPIC, TOPICS
 from destiny_calculator import (
     AmbiguousTimeError,
     BaziChart,
@@ -94,6 +95,7 @@ SYSTEM_SPECS = (
     SystemSpec("chenggu", "稱骨（需時辰）", "birthday", _natal(calculate_chenggu), birthday.chenggu),
 )
 SYSTEMS = {spec.name: spec.label for spec in SYSTEM_SPECS}
+NO_TOPIC = "不指定"
 GROUPS = {"hour": "命盤（需時辰）", "birthday": "生日系統"}
 
 
@@ -165,6 +167,7 @@ def _set_query(birth, query=None, *, ziwei_mode=None):
 
 
 def _clear():
+    ai_ask.cleanup()
     st.session_state.clear()
 
 
@@ -200,6 +203,7 @@ def _birth_form(*, compact: bool = False):
         "birth_fold": next(iter(FOLDS)),
         "use_now": True,
         "query_fold": next(iter(FOLDS)),
+        "ai_topic": NO_TOPIC,
     }
     for key, value in defaults.items():
         st.session_state.setdefault(key, value)
@@ -281,6 +285,9 @@ def _birth_form(*, compact: bool = False):
     if error_at == "查詢時間" and not repeated:
         st.error(message)
 
+    st.selectbox("想問的方向（選填）", [NO_TOPIC, *TOPICS], key="ai_topic",
+                 help="排盤後可在「AI 問答」分頁請 AI 依這個方向回答，也可以之後再改。")
+
     with st.expander("進階時間設定", expanded=repeated):
         st.caption("當地鐘錶因時區調整而出現兩次相同時間時，請選擇第一次或第二次。")
         st.selectbox("出生重複時刻", list(FOLDS), key="birth_fold")
@@ -329,6 +336,7 @@ def _submit_birth():
             query = birth.resolve_query_time(local, fold=FOLDS[state.query_fold])
         charts, errors = calculate_results(birth, query)
         state["report"] = (birth, query, charts, errors)
+        state["ai_topic_choice"] = state.ai_topic if state.ai_topic in TOPICS else DEFAULT_TOPIC
         _reset_ziwei_browse(charts.get("ziwei"))
         state.pop("navigation_error", None)
         state.pop("input_error", None)
@@ -621,7 +629,7 @@ def main():
 
     ctx = RenderContext(query, flow_years, _navigation, timing, timing_error)
     groups = tuple(dict.fromkeys(spec.group for spec in SYSTEM_SPECS))
-    tabs = st.tabs([*(GROUPS[g] for g in groups), "運限時間軸"], key="chart_tabs", on_change="rerun")
+    tabs = st.tabs([*(GROUPS[g] for g in groups), "運限時間軸", "AI 問答"], key="chart_tabs", on_change="rerun")
     for tab, group in zip(tabs, groups):
         specs = [spec for spec in SYSTEM_SPECS if spec.group == group]
         with tab:
@@ -632,11 +640,13 @@ def main():
                         spec.render(charts[spec.name], ctx)
                     else:
                         st.warning(f"{spec.label}無法計算。原因：{errors.get(spec.name, '請重新排盤。')}")
-    with tabs[-1]:
+    with tabs[-2]:
         periods = tuple(
             p for spec in SYSTEM_SPECS if spec.timeline and spec.name in charts for p in charts[spec.name].periods
         )
         _timeline(birth, query, flow_years, periods + timing.periods if timing else periods)
+    with tabs[-1]:
+        ai_ask.render(st.session_state["report"], opened=tabs[-1].open)
 
 
 if __name__ == "__main__":

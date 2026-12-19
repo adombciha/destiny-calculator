@@ -1,12 +1,19 @@
 import importlib.util
+import sys
+import tempfile
 import unittest
 from datetime import UTC, date, datetime, time
 from pathlib import Path
 from unittest.mock import patch
 
-from destiny_calculator import BirthData, BirthPlace, calculate_bazi, calculate_ziwei, get_city
+from destiny_calculator import (
+    BirthData,
+    BirthPlace,
+    calculate_bazi,
+    calculate_ziwei,
+    get_city,
+)
 from destiny_calculator.bazi import BaziRelation
-
 
 # Birthday systems need no ephemeris, so they stay available when western data is missing.
 BIRTHDAY = {"ninestar": "九星氣學", "xiuyao": "宿曜", "tzolkin": "瑪雅曆", "birthday_card": "生日小卡", "chenggu": "稱骨（需時辰）"}
@@ -17,12 +24,22 @@ HAS_WESTERN = (
 )
 if HAS_UI:
     from streamlit.testing.v1 import AppTest
+
     from app import _set_timeline_day, adjacent_month_query
+    from app_ui import ai_ask
+    from app_ui.ai_engines import Result
     from app_ui.classic import bazi_relation_sections, format_bazi_relation
 
 
 @unittest.skipUnless(HAS_UI, "Install the ui extra to run interface tests.")
 class AppTests(unittest.TestCase):
+    def setUp(self):
+        # Keep every app test away from the real sign-in files and any Ollama server.
+        for name, value in (("login_status", {"claude": False, "codex": False, "agy": False}), ("ollama_models", [])):
+            patcher = patch(f"app_ui.ai_ask.{name}", return_value=value)
+            setattr(self, "ai_status" if name == "login_status" else "ai_models", patcher.start())
+            self.addCleanup(patcher.stop)
+
     def new_app(self):
         return AppTest.from_file(
             str(Path(__file__).resolve().parents[1] / "app.py"), default_timeout=30
@@ -78,6 +95,232 @@ class AppTests(unittest.TestCase):
         next(b for b in app.button if b.label == "清除資料與結果").click().run()
         self.assertNotIn("report", app.session_state)
         self.assertEqual(len(app.exception), 0)
+
+    def ai_app(self, status, models=()):
+        self.ai_status.return_value = status
+        self.ai_models.return_value = list(models)
+        return self.new_app()
+
+    @staticmethod
+    def send(app):
+        return next(b for b in app.button if b.label == "送出").click().run()
+
+    def open_ai_tab(self, app):
+        app.session_state["chart_tabs"] = "AI 問答"
+        return app.run()
+
+    def test_ai_checks_wait_until_the_ai_tab_is_opened(self):
+        app = self.submit(self.ai_app({"claude": True, "codex": False}))
+        self.assertEqual(self.ai_status.call_count, 0)
+        self.assertEqual(self.ai_models.call_count, 0)
+        self.open_ai_tab(app)
+        self.assertEqual(self.ai_status.call_count, 1)
+
+    def test_ai_tab_sends_the_brief_and_question_and_labels_the_answer(self):
+        app = self.ai_app({"claude": True, "codex": False})
+        self.assertEqual(app.selectbox(key="ai_topic").value, "不指定")
+        app.selectbox(key="ai_topic").set_value("事業")
+        app = self.open_ai_tab(self.submit(app))
+        self.assertEqual(app.selectbox(key="ai_topic_choice").value, "事業")
+        self.assertEqual(app.selectbox(key="ai_engine").options, ["Claude（快速）", "Claude（深入，較慢）"])
+        question = app.radio(key="ai_prompt_choice").value
+        with patch("app_ui.ai_ask.run_engine", return_value=Result(True, "這是回答", session="s-1")) as run:
+            self.send(app)
+        self.assertEqual(len(app.exception), 0)
+        key, prompt = run.call_args.args
+        self.assertEqual(key, "claude-sonnet")
+        self.assertIn(question, prompt)
+        self.assertIn("官祿", prompt)
+        self.assertNotIn("121.52", prompt)
+        self.assertIn("這是回答", " ".join(m.value for m in app.markdown))
+        self.assertTrue(any("AI 的意見" in i.value for i in app.info))
+
+        # Moving the timeline keeps the conversation; the next question carries the new brief.
+        app.button(key="bazi_next").click().run()
+        self.assertIn("這是回答", " ".join(m.value for m in app.markdown))
+        with patch("app_ui.ai_ask.run_engine", return_value=Result(True, "第二個回答", session="s-1")) as run:
+            self.send(app)
+        self.assertEqual(len(app.exception), 0)
+        self.assertIn("補充", run.call_args.args[1], "the new query time's brief goes with the follow-up")
+        shown = " ".join(m.value for m in app.markdown)
+        self.assertLess(shown.index("這是回答"), shown.index("第二個回答"), "turns are shown in order")
+        self.assertEqual(len(app.session_state["ai_chat"].turns), 2)
+
+    def test_follow_up_continues_the_conversation_and_restart_drops_it(self):
+        app = self.open_ai_tab(self.submit(self.ai_app({"claude": True, "codex": False})))
+        with patch("app_ui.ai_ask.run_engine", return_value=Result(True, "第一個回答", session="s-1")):
+            self.send(app)
+        app.text_area(key="ai_own_prompt").input("剛才說的那一年要注意什麼？")
+        with patch("app_ui.ai_ask.run_engine", return_value=Result(True, "第二個回答", session="s-1")) as run:
+            self.send(app)
+        self.assertEqual(run.call_args.args[1], "追問：剛才說的那一年要注意什麼？", "only the new question is sent")
+        self.assertEqual(run.call_args.kwargs["session"], "s-1")
+        self.assertIn("剛才說的那一年要注意什麼？", " ".join(m.value for m in app.markdown))
+        next(b for b in app.button if b.label == "重新開始").click().run()
+        self.assertNotIn("第一個回答", " ".join(m.value for m in app.markdown))
+        self.assertEqual(app.session_state["ai_chat"].turns, [])
+
+    def test_another_person_or_another_ai_starts_a_new_conversation(self):
+        app = self.open_ai_tab(self.submit(self.ai_app({"claude": True, "codex": True})))
+        with patch("app_ui.ai_ask.run_engine", return_value=Result(True, "Claude 的回答", session="s-1")):
+            self.send(app)
+        app.selectbox(key="ai_engine").set_value("codex").run()
+        self.assertNotIn("Claude 的回答", " ".join(m.value for m in app.markdown))
+        with patch("app_ui.ai_ask.run_engine", return_value=Result(True, "ChatGPT 的回答", session="t-1")) as run:
+            self.send(app)
+        self.assertEqual(run.call_args.kwargs["session"], "", "a new AI starts with no session")
+        self.assertIn("命盤摘要", run.call_args.args[1], "and gets the brief again")
+
+    def test_new_birth_data_starts_a_new_conversation(self):
+        app = self.open_ai_tab(self.submit(self.ai_app({"claude": True, "codex": False})))
+        with patch("app_ui.ai_ask.run_engine", return_value=Result(True, "第一個人的回答", session="s-1")):
+            self.send(app)
+        app.date_input(key="birth_date").set_value(date(1990, 1, 1))
+        app = self.submit(app)
+        self.assertNotIn("第一個人的回答", " ".join(m.value for m in app.markdown))
+        self.assertEqual(app.session_state["ai_chat"].turns, [])
+        with patch("app_ui.ai_ask.run_engine", return_value=Result(True, "答", session="s-2")) as run:
+            self.send(app)
+        self.assertEqual(run.call_args.kwargs["session"], "", "the other person's conversation is not continued")
+        self.assertIn("命盤摘要", run.call_args.args[1])
+
+    def test_another_local_model_starts_a_new_conversation(self):
+        app = self.open_ai_tab(self.submit(self.ai_app({"claude": False, "codex": False}, ["qwen3.5:4b", "gemma4:e4b"])))
+        with patch("app_ui.ai_ask.run_engine", return_value=Result(True, "第一個模型的回答")):
+            self.send(app)
+        app.selectbox(key="ai_ollama_model").set_value("gemma4:e4b").run()
+        self.assertNotIn("第一個模型的回答", " ".join(m.value for m in app.markdown))
+        with patch("app_ui.ai_ask.run_engine", return_value=Result(True, "答")) as run:
+            self.send(app)
+        self.assertEqual(run.call_args.kwargs["history"], (), "the new model starts with no earlier turns")
+        self.assertIn("命盤摘要", run.call_args.args[1])
+
+    def test_gemini_is_offered_and_its_privacy_line_names_google_and_its_own_setup(self):
+        app = self.open_ai_tab(self.submit(self.ai_app({"claude": False, "codex": False, "agy": True})))
+        self.assertEqual(app.selectbox(key="ai_engine").options, ["Gemini（快速）", "Gemini（深入，較慢）"])
+        privacy = next(c.value for c in app.caption if "按下送出後" in c.value)
+        self.assertIn("Google", privacy)
+        self.assertIn("外掛", privacy, "agy runs with the user's own setup, and the screen says so")
+        with patch("app_ui.ai_ask.run_engine", return_value=Result(True, "Gemini 的回答", session="c-1")) as run:
+            self.send(app)
+        self.assertEqual(len(app.exception), 0)
+        self.assertEqual(run.call_args.args[0], "gemini-helium")
+        self.assertIn("Gemini 的回答", " ".join(m.value for m in app.markdown))
+
+    def test_failed_answer_keeps_raw_output_in_technical_details(self):
+        app = self.open_ai_tab(self.submit(self.ai_app({"claude": False, "codex": True})))
+        failure = Result(False, "「ChatGPT」這次沒有回答，請稍後再試，或換一個模型。", "代碼 1\nboom")
+        with patch("app_ui.ai_ask.run_engine", return_value=failure):
+            self.send(app)
+        self.assertEqual(app.error[0].value, failure.text)
+        details = next(e for e in app.expander if e.label == "技術細節")
+        self.assertIn("boom", details.code[0].value)
+
+    def test_local_model_is_offered_and_its_privacy_line_says_it_stays_here(self):
+        app = self.open_ai_tab(self.submit(self.ai_app({"claude": False, "codex": False}, ["qwen3.5:4b"])))
+        self.assertEqual(app.selectbox(key="ai_engine").options, ["這台電腦上的模型"])
+        self.assertEqual(app.selectbox(key="ai_ollama_model").value, "qwen3.5:4b")
+        self.assertTrue(any("不經過網路上的 AI 服務" in c.value for c in app.caption))
+        with patch("app_ui.ai_ask.run_engine", return_value=Result(True, "答")) as run:
+            self.send(app)
+        self.assertEqual(run.call_args.kwargs["model"], "qwen3.5:4b")
+
+    def test_ai_tab_without_any_signed_in_tool_offers_sign_in_buttons(self):
+        app = self.open_ai_tab(self.submit(self.ai_app({"claude": False, "codex": False})))
+        self.assertEqual(len(app.exception), 0)
+        self.assertTrue(any("還沒有可以用的 AI" in i.value for i in app.info))
+        self.assertFalse([b for b in app.button if b.label == "送出"])
+        labels = {b.label for b in app.button}
+        self.assertTrue({"登入 Claude 帳號", "登入 ChatGPT 帳號"} <= labels)
+        self.assertNotIn("OLLAMA_HOST", " ".join(m.value for m in app.markdown))
+
+    def test_choices_survive_switching_tabs_and_a_typed_question_wins(self):
+        app = self.open_ai_tab(self.submit(self.ai_app({"claude": True, "codex": True})))
+        app.selectbox(key="ai_engine").set_value("codex")
+        app.selectbox(key="ai_topic_choice").set_value("感情").run()
+        app.session_state["chart_tabs"] = "運限時間軸"
+        app.run()
+        app = self.open_ai_tab(app)
+        self.assertEqual(app.selectbox(key="ai_engine").value, "codex")
+        self.assertEqual(app.selectbox(key="ai_topic_choice").value, "感情")
+        # The typed text travels with the 送出 click because both are in one form.
+        app.text_area(key="ai_own_prompt").input("我今年適合換工作嗎？")
+        with patch("app_ui.ai_ask.run_engine", return_value=Result(True, "答")) as run:
+            self.send(app)
+        self.assertEqual(run.call_args.args[0], "codex")
+        self.assertIn("我今年適合換工作嗎？", run.call_args.args[1])
+
+    def fake_sign_in(self, tool, script, which="/usr/bin/x"):
+        for patcher in (patch.dict(ai_ask.LOGIN_COMMANDS, {tool: (sys.executable, "-c", script)}),
+                        patch.object(ai_ask.shutil, "which", return_value=which)):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        return self.open_ai_tab(self.submit(self.ai_app({"claude": False, "codex": False})))
+
+    def test_sign_in_button_shows_the_address_takes_a_code_and_clear_cleans_up(self):
+        app = self.fake_sign_in("claude", "print('visit https://example.test/a', flush=True); print('got ' + input(), flush=True);"
+                                          "import time; time.sleep(30)")
+        next(b for b in app.button if b.label == "登入 Claude 帳號").click().run()
+        self.assertEqual(len(app.exception), 0)
+        self.assertIn("https://example.test/a", " ".join(c.value for c in app.code))
+        self.assertFalse([b for b in app.button if b.label == "登入 Claude 帳號"], "one sign-in at a time")
+        login = app.session_state["ai_logins"]["claude"]
+        app.text_input(key="ai_code_claude").input("abc")
+        next(b for b in app.button if b.label == "送出代碼").click().run()
+        self.assertIn("got abc", ai_ask.login_output(login))
+        app.session_state["ai_chat"] = "a conversation"
+        next(b for b in app.button if b.label == "清除資料與結果").click().run()
+        self.assertIsNotNone(login.process.poll(), "clear stops the sign-in")
+        self.assertFalse(login.log.exists())
+        self.assertNotIn("ai_chat", app.session_state)
+
+    def test_sign_in_that_cannot_start_explains_plainly_and_leaves_no_file(self):
+        before = set(Path(tempfile.gettempdir()).glob("destiny-login-codex-*"))
+        app = self.fake_sign_in("codex", "")
+        with patch.dict(ai_ask.LOGIN_COMMANDS, {"codex": ("/nonexistent/codex-cli",)}):
+            next(b for b in app.button if b.label == "登入 ChatGPT 帳號").click().run()
+        self.assertEqual(len(app.exception), 0)
+        self.assertTrue(any("登入沒辦法開始" in e.value for e in app.error))
+        self.assertEqual(set(Path(tempfile.gettempdir()).glob("destiny-login-codex-*")), before)
+
+    def test_missing_program_shows_no_sign_in_button(self):
+        app = self.fake_sign_in("codex", "", which=None)
+        self.assertFalse([b for b in app.button if b.label.startswith("登入 ")])
+        self.assertTrue(any("還沒有安裝需要的程式" in m.value for m in app.markdown))
+
+    def test_sign_in_finished_in_the_browser_is_checked_again_not_called_failed(self):
+        app = self.fake_sign_in("claude", "print('visit https://example.test/a', flush=True); import time; time.sleep(1)")
+        next(b for b in app.button if b.label == "登入 Claude 帳號").click().run()
+        login = app.session_state["ai_logins"]["claude"]
+        login.process.wait(timeout=10)
+        self.ai_status.return_value = {"claude": True, "codex": False}
+        app.run()
+        self.assertEqual(len(app.exception), 0)
+        self.assertNotIn("沒有完成", " ".join(c.value for c in app.caption))
+        self.assertTrue(any("Claude 帳號：已登入" in m.value for m in app.markdown))
+        self.assertFalse(login.log.exists(), "the finished sign-in is cleaned up")
+
+    def test_sign_in_that_fails_says_so_and_offers_the_button_again(self):
+        app = self.fake_sign_in("claude", "import sys; print('error', flush=True); sys.exit(1)")
+        next(b for b in app.button if b.label == "登入 Claude 帳號").click().run()
+        app.session_state["ai_logins"]["claude"].process.wait(timeout=10)
+        app.run()
+        self.assertTrue(any("沒有完成" in c.value for c in app.caption))
+        self.assertTrue([b for b in app.button if b.label == "登入 Claude 帳號"])
+
+    def test_sending_again_after_a_failure_sends_the_same_typed_question(self):
+        app = self.open_ai_tab(self.submit(self.ai_app({"claude": True, "codex": False})))
+        app.text_area(key="ai_own_prompt").input("我自己的問題")
+        with patch("app_ui.ai_ask.run_engine", return_value=Result(False, "這次沒有回答，請稍後再試。")):
+            self.send(app)
+        self.assertEqual(app.text_area(key="ai_own_prompt").value, "我自己的問題", "kept for sending again")
+        with patch("app_ui.ai_ask.run_engine", return_value=Result(True, "答", session="s-1")) as run:
+            self.send(app)
+        self.assertIn("我自己的問題", run.call_args.args[1])
+        self.assertEqual(app.text_area(key="ai_own_prompt").value, "", "cleared once it was answered")
+        with patch("app_ui.ai_ask.run_engine", return_value=Result(True, "答 2", session="s-1")) as run:
+            self.send(app)
+        self.assertNotIn("我自己的問題", run.call_args.args[1], "an empty box sends the picked suggestion")
 
     def test_invalid_submission_removes_stale_report(self):
         app = self.submit(self.new_app())
@@ -216,7 +459,7 @@ class AppTests(unittest.TestCase):
             {"bazi", "ziwei", "western", "jyotish", "qizheng", "heluo", *BIRTHDAY},
         )
         natal = app.session_state["report"][2]["western"]
-        self.assertTrue(app.tabs[-1].get("vega_lite_chart"))
+        self.assertTrue(next(t for t in app.tabs if t.label == "運限時間軸").get("vega_lite_chart"))
         for label in ("西洋占星", "印度占星", "七政四餘", "河洛理數", *BIRTHDAY.values()):
             self.assertTrue(next(tab for tab in app.tabs if tab.label == label).get("download_button"))
         app.button(key="bazi_next").click().run()
