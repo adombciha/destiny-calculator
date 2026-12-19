@@ -1,4 +1,5 @@
 import importlib.util
+import json
 import sys
 import tempfile
 import unittest
@@ -14,6 +15,7 @@ from destiny_calculator import (
     get_city,
 )
 from destiny_calculator.bazi import BaziRelation
+from destiny_calculator.export import export_report_json
 from destiny_calculator.systems import SYSTEM_CATALOG, TIMING_LEVELS
 
 # Birthday systems need no ephemeris, so they stay available when western data is missing.
@@ -392,6 +394,33 @@ class AppTests(unittest.TestCase):
         app.number_input(key="ziwei_browse_year").set_value(2024).run()
         self.assertEqual(app.radio(key="ziwei_browse_period").value, "流年")
         self.assertFalse(app.exception)
+
+    @unittest.skipUnless(HAS_WESTERN, "Install western dependencies and ephemeris.")
+    def test_timing_failure_is_listed_at_top_and_in_panel(self):
+        with patch("destiny_calculator.western_timing.calculate_western_timing", side_effect=ValueError("no sun")):
+            app = self.submit(self.new_app())
+        self.assertIn("部分命盤無法計算：西洋占星（時間主星）", [w.value for w in app.warning])
+        western_tab = next(t for t in app.tabs if t.label == "西洋占星")
+        self.assertTrue(western_tab.dataframe)
+        self.assertTrue(any("時間主星無法計算。原因：no sun" in w.value for w in western_tab.warning))
+        self.assertFalse(app.exception)
+
+    def test_whole_system_failure_reads_the_same_everywhere(self):
+        with patch("destiny_calculator.calculate_ziwei", side_effect=ValueError("Ziwei unavailable")):
+            app = self.submit(self.new_app())
+        self.assertTrue(any(w.value.startswith("部分命盤無法計算：") and "紫微斗數" in w.value for w in app.warning))
+        ziwei_tab = next(t for t in app.tabs if t.label == "紫微斗數")
+        self.assertTrue(any("Ziwei unavailable" in w.value for w in ziwei_tab.warning))
+        _, query, charts, errors = app.session_state["report"]
+        report = json.loads(export_report_json(
+            tuple(charts.values()), errors=errors, query_datetime=query, timing_years=(0, 5),
+        ))
+        self.assertEqual(report["results"]["ziwei"]["status"], "error")
+
+    @unittest.skipUnless(HAS_WESTERN, "Install western dependencies and ephemeris.")
+    def test_all_ok_shows_no_failure_banner(self):
+        app = self.submit(self.new_app())
+        self.assertFalse(any(w.value.startswith("部分命盤無法計算") for w in app.warning))
 
     def test_ziwei_browse_failure_keeps_the_previous_report(self):
         app = self.submit(self.new_app())

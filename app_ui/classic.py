@@ -1,11 +1,12 @@
 """Streamlit renderers for the six birth-hour chart systems."""
 
 from base64 import b64encode
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from functools import partial
 from html import escape
+from types import MappingProxyType
 
 import streamlit as st
 
@@ -14,7 +15,7 @@ import streamlit as st
 import destiny_calculator as dc
 from app_ui.theme import badge_html, render_cards, render_plate_header
 from destiny_calculator.charts import ziwei_transformation_rows
-from destiny_calculator.systems import TIMING_LEVELS
+from destiny_calculator.systems import TIMING_LEVELS, SystemStatus
 from destiny_calculator.timing import timing_window
 from destiny_calculator.western import SIGNS, WesternChart, format_zodiac
 from destiny_calculator.ziwei import _browse_months, _browse_years
@@ -44,7 +45,7 @@ class RenderContext:
     years: tuple[int, int]
     navigation: Callable[[object, str], None]
     timing: object | None = None
-    timing_error: str | None = None
+    statuses: Mapping[str, SystemStatus] = MappingProxyType({})
 
 
 def format_time(value: datetime) -> str:
@@ -413,9 +414,10 @@ def western(chart, ctx):
     st.caption("本命盤以出生瞬間計算，時間主星依目前查詢日期顯示。")
     alt = "西洋本命圓盤，含十天體及主要相位"
     summary_cards = []
-    if chart.house_status != "ok":
+    problems = ctx.statuses["western"].problems if "western" in ctx.statuses else {}
+    if "houses" in problems:
         st.warning("此地點與時刻的 Placidus 宮位不可用。仍可查看天體與相位。")
-    else:
+    if chart.house_status == "ok":
         alt = "西洋本命圓盤，含十天體、Placidus 宮位及主要相位"
         summary_cards.extend(
             [
@@ -503,8 +505,8 @@ def western(chart, ctx):
         )
 
     st.subheader("時間主星", anchor=False)
-    if ctx.timing_error is not None:
-        st.warning("時間主星無法計算。原因：" + ctx.timing_error)
+    if "timing" in problems:
+        st.warning("時間主星無法計算。原因：" + problems["timing"])
     elif ctx.timing is not None:
         timing = ctx.timing
         if timing.lot_of_fortune is None:

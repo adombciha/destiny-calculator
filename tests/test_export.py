@@ -5,6 +5,7 @@ from dataclasses import fields, is_dataclass, replace
 from datetime import UTC, datetime, timedelta
 from enum import Enum
 from pathlib import Path
+from unittest.mock import patch
 
 from destiny_calculator import (
     BirthData,
@@ -252,6 +253,18 @@ class ExportTests(unittest.TestCase):
         self.assertNotIn("timing", legacy["results"]["western"]["data"])
         with self.assertRaisesRegex(ValueError, "same birth data and query instant"):
             export_report_json((self.bazi, heluo), query_datetime=query + timedelta(seconds=1))
+
+    @unittest.skipUnless(HAS_WESTERN, "Install Swiss Ephemeris and data.")
+    def test_western_timing_failure_is_partial_with_reason(self):
+        western = calculate_western(self.birth, ephemeris_path=EPHEMERIS)
+        with patch("destiny_calculator.western_timing.calculate_western_timing", side_effect=ValueError("no sun")):
+            report = json.loads(export_report_json(
+                (western,), query_datetime=self.bazi.query_datetime, timing_years=(0, 5),
+            ))
+        result = report["results"]["western"]
+        self.assertEqual(result["status"], "partial")
+        self.assertEqual(result["problems"], {"timing": "no sun"})
+        self.assertEqual(result["data"]["timing_error"], "no sun")
 
     def test_every_system_exports_with_catalog_name_and_rule_version(self):
         charts = [

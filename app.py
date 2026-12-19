@@ -25,7 +25,8 @@ from app_ui.theme import (
     render_sidebar_profile,
 )
 from destiny_calculator.ai_brief import DEFAULT_TOPIC, TOPICS
-from destiny_calculator.systems import SYSTEM_CATALOG, TIMING_LEVELS
+from destiny_calculator import western_timing
+from destiny_calculator.systems import PART_LABELS, SYSTEM_CATALOG, TIMING_LEVELS, system_status
 from destiny_calculator import (
     AmbiguousTimeError,
     BaziChart,
@@ -50,7 +51,6 @@ from destiny_calculator import (
 )
 from destiny_calculator.time_utils import DEFAULT_FLOW_YEARS, MAX_FLOW_YEARS
 from destiny_calculator.timing import timing_bounds, timing_window
-from destiny_calculator.western_timing import calculate_western_timing
 
 
 FOLDS = {"自動判定（重複時間需另選）": None, "第一次": 0, "第二次": 1}
@@ -546,14 +546,7 @@ def main():
     timing, timing_error = None, None
 
     with st.sidebar:
-        render_sidebar_profile(
-            _format(birth.resolved_datetime),
-            birth.place.name,
-            gender_label,
-            _format(query),
-            birth.place.timezone,
-            has_errors=bool(errors),
-        )
+        profile_slot = st.empty()  # filled once every system's status is known
         with st.expander("編輯出生資料"):
             st.caption("按「開始排盤」後才會更新結果。")
             _birth_form(compact=True)
@@ -582,8 +575,32 @@ def main():
                 st.caption(
                     f"涵蓋區間：{span_start.astimezone(query.tzinfo).year} – {span_end.astimezone(query.tzinfo).year}"
                 )
+        if "western" in charts:
+            try:
+                _, horizon = timing_bounds(query, flow_years)
+                timing = western_timing.calculate_western_timing(charts["western"], through=horizon)
+            except ValueError as error:
+                timing_error = str(error)
+        statuses = {
+            s.name: system_status(
+                charts.get(s.name), error=errors.get(s.name),
+                timing_error=timing_error if s.name == "western" else None,
+            )
+            for s in SYSTEM_SPECS
+        }
+        degraded = any(v.state != "ok" for v in statuses.values())
+        with profile_slot.container():
+            render_sidebar_profile(
+                _format(birth.resolved_datetime),
+                birth.place.name,
+                gender_label,
+                _format(query),
+                birth.place.timezone,
+                has_errors=degraded,
+            )
+        if charts:
             st.download_button(
-                "下載合併 JSON 報告" if not errors else "下載合併 JSON 報告（部分結果）",
+                "下載合併 JSON 報告（部分結果）" if degraded else "下載合併 JSON 報告",
                 partial(
                     export_report_json, tuple(charts.values()), errors=errors,
                     ziwei_years=flow_years, bazi_years=flow_years,
@@ -596,13 +613,6 @@ def main():
                 width="stretch",
                 on_click="ignore",
             )
-
-    if "western" in charts:
-        try:
-            _, horizon = timing_bounds(query, flow_years)
-            timing = calculate_western_timing(charts["western"], through=horizon)
-        except ValueError as error:
-            timing_error = str(error)
 
     with st.sidebar:
         _render_rules_expander(charts, timing)
@@ -622,10 +632,16 @@ def main():
         st.warning("查詢時間未更新，仍顯示上次結果。原因：" + st.session_state["navigation_error"])
     if not charts:
         st.error("目前沒有可用的命盤。請查看各分頁的原因，再重新排盤。")
-    elif errors:
-        st.warning("部分命盤無法計算：" + "、".join(SYSTEMS[name] for name in SYSTEMS if name in errors))
+    elif degraded:
+        st.warning("部分命盤無法計算：" + "、".join(
+            label + (
+                "（" + "、".join(PART_LABELS[p] for p in statuses[name].problems) + "）"
+                if statuses[name].problems else ""
+            )
+            for name, label in SYSTEMS.items() if statuses[name].state != "ok"
+        ))
 
-    ctx = RenderContext(query, flow_years, _navigation, timing, timing_error)
+    ctx = RenderContext(query, flow_years, _navigation, timing, statuses)
     groups = tuple(dict.fromkeys(spec.group for spec in SYSTEM_SPECS))
     tabs = st.tabs([*(GROUPS[g] for g in groups), "運限時間軸", "AI 問答"], key="chart_tabs", on_change="rerun")
     for tab, group in zip(tabs, groups):
@@ -637,7 +653,7 @@ def main():
                     if spec.name in charts:
                         spec.render(charts[spec.name], ctx)
                     else:
-                        st.warning(f"{spec.label}無法計算。原因：{errors.get(spec.name, '請重新排盤。')}")
+                        st.warning(f"{spec.label}無法計算。原因：{statuses[spec.name].error or '請重新排盤。'}")
     with tabs[-2]:
         periods = tuple(
             p for spec in SYSTEM_SPECS

@@ -3,6 +3,7 @@
 from collections.abc import Mapping
 from dataclasses import dataclass
 from types import MappingProxyType
+from typing import Literal
 
 from .bazi import BaziChart
 from .birthday_card import BirthdayCardChart
@@ -63,3 +64,28 @@ def system_of(chart) -> SystemInfo:
         return _BY_TYPE[type(chart)]
     except KeyError:
         raise ValueError("Unsupported chart system.") from None
+
+
+PART_LABELS = MappingProxyType({"houses": "宮位", "timing": "時間主星"})
+_HOUSES_UNAVAILABLE = "此地點與時刻的 Placidus 宮位不可用。"
+
+
+@dataclass(frozen=True, slots=True)
+class SystemStatus:
+    """One result per system, read by the page and the export alike."""
+
+    state: Literal["ok", "partial", "error"]
+    error: str | None = None  # reason when state == "error"
+    problems: Mapping[str, str] = MappingProxyType({})  # part id -> reason when partial
+
+
+def system_status(chart=None, *, error: str | None = None, timing_error: str | None = None) -> SystemStatus:
+    if chart is None:
+        return SystemStatus("error", error=error or "")
+    problems = {}
+    if isinstance(chart, WesternChart):
+        if chart.house_status != "ok":
+            problems["houses"] = _HOUSES_UNAVAILABLE
+        if timing_error is not None:
+            problems["timing"] = timing_error
+    return SystemStatus("partial", problems=MappingProxyType(problems)) if problems else SystemStatus("ok")

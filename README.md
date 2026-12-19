@@ -192,7 +192,7 @@ report_json = export_report_json((bazi, ziwei, western))
 
 渲染函式回傳獨立 SVG 字串，匯出函式回傳 UTF-8 JSON 字串，不自行寫入檔案。`export_chart_json(chart)` 可匯出單盤；合併報告會拒絕出生資料不同、重複系統或中式查詢時刻不一致的資料。`destiny-report-v2` 保留 UTC、IANA 時區、原始民用輸入、各系統狀態、規則版本、四化層、原始角度及星曆識別。純西洋本命匯出沒有運程查詢時刻，該欄為 null。
 
-西洋使用回歸黃道、地心視位置、Placidus、十天體；相位為合／六分／四分／三分／對分，統一容許度 6°，不包含 ASC／MC 相位。UTC 透過 Swiss Ephemeris 轉為 TT／UT1；1972 年前及遠期日期沿用引擎時間模型，不能視為實測地球自轉資料。高緯度宮位無解時保留天體及相位，宮頭／角點／落宮留空，JSON 狀態為 partial，不改用其他宮位制。
+西洋使用回歸黃道、地心視位置、Placidus、十天體；相位為合／六分／四分／三分／對分，統一容許度 6°，不包含 ASC／MC 相位。UTC 透過 Swiss Ephemeris 轉為 TT／UT1；1972 年前及遠期日期沿用引擎時間模型，不能視為實測地球自轉資料。高緯度宮位無解時保留天體及相位，宮頭／角點／落宮留空，JSON 狀態為 partial，並以 `problems` 列出失敗部分及原因（`houses`／`timing` → 原因），頁面頂端橫幅、側欄與下載標籤讀取同一狀態（橫幅列出「西洋占星（宮位）」之類）；不改用其他宮位制。
 
 星曆固定為官方 [Swiss Ephemeris commit ad0935c2](https://github.com/aloistr/swisseph/tree/ad0935c2993405b57db161240e0af7e451840efd/ephe) 的 DE431 資料；來源與兩檔 SHA-256 在 `data/ephemeris_manifest.json`。實際星曆位於專案的 `data/ephemeris/`，受 Git 忽略，未包含在 Python 套件內；更換工作目錄呼叫 API 時請傳絕對路徑。缺檔、雜湊不符或回傳模式退回 Moshier 均報錯，不在計算時自動下載。
 
