@@ -28,7 +28,8 @@ def natal_gan_zhi(birth: BirthData) -> tuple[str, str, str, str]:
     """Return the (year, month, day, hour) gan-zhi of the birth.
 
     Year and month change at the exact 立春/節 instant in UTC+8; day and hour use local
-    civil time, and 23:00 starts the next day (sect 2).
+    civil time with the sect 2 late-子 rule: the day pillar changes at 00:00, and from
+    23:00 the hour pillar already takes the next day's 子-hour stem while the day stays.
     """
     local = solar(birth.resolved_datetime).getLunar().getEightChar()
     local.setSect(2)
