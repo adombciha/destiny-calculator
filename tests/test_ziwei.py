@@ -1,17 +1,21 @@
 import json
 import unittest
 from dataclasses import FrozenInstanceError, asdict
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime, timedelta
 from unittest.mock import patch
+from zoneinfo import ZoneInfo
 
 from izthon.astro import by_solar, get_config, reset_config, set_config
+from izthon.lunar_lite import constants, convertor
 from izthon.util import time_to_index
+from lunar_python import LunarYear, Solar
 
 from destiny_calculator import (
     AmbiguousTimeError,
     BirthData,
     BirthPlace,
     NonexistentTimeError,
+    calculate_chenggu,
     calculate_ziwei,
     export_report_json,
     get_city,
@@ -488,3 +492,185 @@ class ZiweiTests(unittest.TestCase):
                 self.assertEqual(len(row), 12)
                 self.assertTrue(all(type(value) is int and 0 <= value <= 7 for value in row))
         self.assertIn("MIT License", BRIGHTNESS_DATA["license"])
+
+
+def _lunar_python_word(year):
+    """The izthon-style lunar-info word for a lunar year, derived from lunar-python."""
+    word = 0
+    for month in LunarYear.fromYear(year).getMonths():
+        if month.getYear() != year:
+            continue
+        big = month.getDayCount() == 30
+        if month.getMonth() < 0:
+            word |= abs(month.getMonth()) | (0x10000 if big else 0)
+        elif big:
+            word |= 0x10000 >> month.getMonth()
+    return word
+
+
+class ZiweiLunarTableTests(unittest.TestCase):
+    def setUp(self):
+        self.tz = ZoneInfo("Asia/Taipei")
+        self.taipei = get_city("臺北")
+
+    def test_izthon_lunar_table_matches_lunar_python_1900_to_2100(self):
+        mismatches = [
+            (year, hex(convertor.LUNAR_INFO[year - 1900]), hex(_lunar_python_word(year)))
+            for year in range(1900, 2101)
+            if convertor.LUNAR_INFO[year - 1900] != _lunar_python_word(year)
+        ]
+        self.assertEqual(mismatches, [])
+
+    def test_lunar_dates_agree_with_lunar_python_on_sampled_days(self):
+        mismatches = []
+        for year in range(1900, 2100):
+            for month in LunarYear.fromYear(year).getMonths():
+                if month.getYear() != year:
+                    continue
+                first = Solar.fromJulianDay(month.getFirstJulianDay())
+                first_day = date(first.getYear(), first.getMonth(), first.getDay())
+                leap = month.getMonth() < 0
+                offsets = [0, month.getDayCount() - 1] + ([14, 15] if leap else [])
+                for offset in offsets:
+                    day = first_day + timedelta(days=offset)
+                    expected = (year, abs(month.getMonth()), offset + 1, leap)
+                    got = ziwei.solar_to_lunar(day)
+                    actual = (got.lunar_year, got.lunar_month, got.lunar_day, got.is_leap)
+                    if actual != expected:
+                        mismatches.append((day.isoformat(), actual, expected))
+        self.assertEqual(mismatches, [])
+        for day, expected in {
+            date(1933, 7, 22): (1933, 5, 30, True),
+            date(1933, 7, 23): (1933, 6, 1, False),
+            date(1954, 11, 25): (1954, 11, 1, False),
+            date(1956, 12, 2): (1956, 11, 1, False),
+            date(2033, 8, 25): (2033, 8, 1, False),
+            date(2033, 12, 22): (2033, 11, 1, True),
+            date(2060, 4, 30): (2060, 4, 1, False),
+        }.items():
+            with self.subTest(day=day):
+                got = ziwei.solar_to_lunar(day)
+                self.assertEqual((got.lunar_year, got.lunar_month, got.lunar_day, got.is_leap), expected)
+
+    def test_ziwei_and_chenggu_agree_on_1954_lunar_day(self):
+        birth = BirthData(datetime(1954, 12, 1, 12), self.taipei, "male")
+        chart = calculate_ziwei(birth, datetime(2023, 1, 1))
+        self.assertEqual(chart.lunar_date, "一九五四年冬月初七")
+        ziwei_palace = next(p for p in chart.palaces if any(s.name == "紫微" for s in p.major_stars))
+        self.assertEqual(ziwei_palace.gan_zhi[-1], "子")
+        self.assertEqual(calculate_chenggu(birth).lunar_day, 7)
+
+    def test_2033_leap_eleventh_month_flow_and_browse(self):
+        birth = BirthData(datetime(2000, 8, 16, 4), self.taipei, "female")
+        chart = calculate_ziwei(birth, datetime(2033, 12, 25, 12))
+        self.assertEqual(chart.query_lunar_date, "二〇三三年閏冬月初四")
+        self.assertEqual(chart.flow_month.starts_at.date(), date(2033, 12, 22))
+        self.assertEqual(chart.flow_month.ends_at.date(), date(2034, 1, 6))
+        months = _browse_months(datetime(2033, 11, 1, tzinfo=self.tz), datetime(2034, 3, 1, tzinfo=self.tz))
+        self.assertEqual(
+            tuple(label for label, _, _ in months),
+            ("十月", "冬月", "閏冬月（前半）", "閏冬月（後半）", "臘月", "正月"),
+        )
+        self.assertEqual(
+            tuple((start.strftime("%m-%d"), end.strftime("%m-%d")) for _, start, end in months),
+            (("11-01", "11-22"), ("11-22", "12-22"), ("12-22", "01-06"),
+             ("01-06", "01-20"), ("01-20", "02-19"), ("02-19", "03-01")),
+        )
+
+    def test_constants_and_convertor_tables_are_both_rebound_and_guard_is_safe(self):
+        self.assertEqual(constants.LUNAR_INFO, convertor.LUNAR_INFO)
+        reapplied = ziwei._fixed_lunar_info(convertor.LUNAR_INFO)
+        self.assertIsInstance(reapplied, tuple)
+        self.assertEqual(reapplied, convertor.LUNAR_INFO)
+
+        # Simulate a newer izthon that already changed 2033 to a different word, while 1933 is still old.
+        synthetic = list(convertor.LUNAR_INFO)
+        synthetic[1933 - 1900] = 0x6E95
+        synthetic[2033 - 1900] = 0x12345
+        original_tuple = tuple(synthetic)
+        patched = ziwei._fixed_lunar_info(original_tuple)
+        self.assertEqual(original_tuple[1933 - 1900], 0x6E95)
+        self.assertEqual(patched[1933 - 1900], 0x16A95)
+        self.assertEqual(patched[2033 - 1900], 0x12345)
+
+    def test_lunar_to_solar_round_trips_corrected_years(self):
+        cases = (
+            ((1933, 5, 30, True), date(1933, 7, 22)),
+            ((1933, 6, 1, False), date(1933, 7, 23)),
+            ((1954, 11, 1, False), date(1954, 11, 25)),
+            ((1956, 11, 1, False), date(1956, 12, 2)),
+            ((2033, 8, 1, False), date(2033, 8, 25)),
+            ((2033, 11, 1, True), date(2033, 12, 22)),
+            ((2033, 12, 1, False), date(2034, 1, 20)),
+            ((2060, 4, 1, False), date(2060, 4, 30)),
+        )
+        for (year, month, day, is_leap), expected_solar in cases:
+            with self.subTest(lunar=(year, month, day, is_leap)):
+                solar = ziwei.lunar_to_solar(f"{year}-{month}-{day}", is_leap)
+                actual_solar = date(solar.solar_year, solar.solar_month, solar.solar_day)
+                self.assertEqual(actual_solar, expected_solar)
+                back = ziwei.solar_to_lunar(actual_solar)
+                self.assertEqual(
+                    (back.lunar_year, back.lunar_month, back.lunar_day, back.is_leap),
+                    (year, month, day, is_leap),
+                )
+
+    def test_ziwei_and_chenggu_agree_across_all_five_corrected_spans(self):
+        cases = (
+            (datetime(1933, 7, 22, 12), "一九三三年閏五月三十", (5, True, 30)),
+            (datetime(1956, 12, 2, 12), "一九五六年冬月初一", (11, False, 1)),
+            (datetime(2033, 8, 25, 12), "二〇三三年八月初一", (8, False, 1)),
+            (datetime(2033, 12, 22, 12), "二〇三三年閏冬月初一", (11, True, 1)),
+            (datetime(2060, 4, 30, 12), "二〇六〇年四月初一", (4, False, 1)),
+        )
+        for local, expected_text, expected_chenggu in cases:
+            with self.subTest(local=local):
+                birth = BirthData(local, self.taipei, "female")
+                chart = calculate_ziwei(birth, local)
+                chenggu = calculate_chenggu(birth)
+                self.assertEqual(chart.lunar_date, expected_text)
+                self.assertEqual(
+                    (chenggu.lunar_month, chenggu.leap_month, chenggu.lunar_day),
+                    expected_chenggu,
+                )
+
+    def test_2033_regular_eighth_and_leap_eleventh_second_half_flows_and_forecast(self):
+        birth = BirthData(datetime(2000, 8, 16, 4), self.taipei, "female")
+
+        # 2033-08-25..2033-09-22 is regular 8th month (not a bogus 閏七月), so it is not split at day 15.
+        eighth = calculate_ziwei(birth, datetime(2033, 9, 10, 12))
+        self.assertEqual(eighth.query_lunar_date, "二〇三三年八月十七")
+        self.assertEqual(eighth.flow_month.starts_at.date(), date(2033, 8, 25))
+        self.assertEqual(eighth.flow_month.ends_at.date(), date(2033, 9, 23))
+
+        # Second half of 2033 閏冬月 (days 16..29) advances the flow month palace by 1.
+        first_half = calculate_ziwei(birth, datetime(2033, 12, 25, 12))
+        second_half = calculate_ziwei(birth, datetime(2034, 1, 10, 12))
+        self.assertEqual(second_half.query_lunar_date, "二〇三三年閏冬月二十")
+        self.assertEqual(second_half.flow_month.starts_at.date(), date(2034, 1, 6))
+        self.assertEqual(second_half.flow_month.ends_at.date(), date(2034, 1, 20))
+        self.assertEqual(second_half.flow_month.index, (first_half.flow_month.index + 1) % 12)
+
+        # Flow forecast across 2033-08..2034-08 stays contiguous and uses the corrected month spans.
+        start_chart = calculate_ziwei(birth, datetime(2033, 8, 1, 12))
+        forecast = ziwei._flow_forecast(start_chart, (0, 1))
+        spans = [(m.starts_at.date(), m.ends_at.date()) for m in forecast["months"]]
+        for prev, nxt in zip(forecast["months"], forecast["months"][1:]):
+            self.assertEqual(prev.ends_at, nxt.starts_at)
+        self.assertIn((date(2033, 8, 25), date(2033, 9, 23)), spans)
+        self.assertIn((date(2033, 12, 22), date(2034, 1, 6)), spans)
+        self.assertIn((date(2034, 1, 6), date(2034, 1, 20)), spans)
+
+    def test_late_zi_rule_on_corrected_leap_months_1933_and_2033(self):
+        cases = (
+            (datetime(2034, 1, 6, 23), datetime(2034, 1, 7, 0), "二〇三三年閏冬月十六"),
+            (datetime(2034, 1, 19, 23), datetime(2034, 1, 20, 0), "二〇三三年閏冬月廿九"),
+            (datetime(1933, 7, 22, 23), datetime(1933, 7, 23, 0), "一九三三年閏五月三十"),
+        )
+        for late_dt, next_dt, expected_lunar in cases:
+            with self.subTest(late=late_dt):
+                late = calculate_ziwei(BirthData(late_dt, self.taipei, "female"), late_dt)
+                next_midnight = calculate_ziwei(BirthData(next_dt, self.taipei, "female"), next_dt)
+                self.assertEqual(late.lunar_date, expected_lunar)
+                self.assertEqual(late.palaces, next_midnight.palaces)
+                self.assertEqual(late.zi_dou, next_midnight.zi_dou)
