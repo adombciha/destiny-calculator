@@ -104,6 +104,18 @@ class AppTests(unittest.TestCase):
             ["下載此盤完整 JSON"],
         )
 
+    def test_rules_expander_shows_leap_month_rule_only_for_lunar_month_systems(self):
+        app = self.submit(self.new_app())
+        self.assertEqual(len(app.exception), 0)
+        text = "\n".join(m.value for m in app.sidebar.markdown)
+        for name, info in SYSTEM_CATALOG.items():
+            if info.leap_month is None:
+                continue
+            with self.subTest(name=name):
+                self.assertIn(f"閏月 {info.leap_month.rule}（{info.leap_month.source}）", text)
+        self.assertIn("（未查證）", text)
+        self.assertEqual(text.count("｜閏月 "), sum(i.leap_month is not None for i in SYSTEM_CATALOG.values()))
+
     def test_public_example_layers_navigation_and_clear(self):
         app = self.submit(self.new_app())
         self.assertEqual(len(app.exception), 0)
