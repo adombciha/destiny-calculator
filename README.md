@@ -164,6 +164,8 @@ print(chart.flow_month.starts_at.isoformat(), chart.flow_month.ends_at.isoformat
 
 紫微算法來源為 [izthon](https://github.com/TaoracleHQ/izthon) 與 [iztro](https://github.com/SylarLong/iztro)，均採 MIT 授權；亮度修正依據 [iztro 原始修正](https://github.com/SylarLong/iztro/commit/bb1781cc5da481b1e741ec4da4e4936e91ab6a36)。目前的原版對照及公開案例驗證，不等於所有日期、流派與海外地方農曆均已獨立驗證。
 
+izthon 0.2.0 內建的農曆表在 1933、1954、1956、2033、2060 五個農曆年與 lunar-python 不同（月初差一天；2033 年的閏月為閏七月，應為閏十一月），`ziwei.py` 載入時改用 lunar-python 的這五年資料，紫微與其他系統的農曆日期一致。
+
 輔雜曜亮度資料取自 [ziwei-doushu 的固定版本資料表](https://github.com/Renhuai123/ziwei-doushu/blob/ff9a1470ebe652e57b9d690f5d01db9a04f47aae/lib/ziwei/school-tables.generated.ts)，星名對照依 [school-data.ts](https://github.com/Renhuai123/ziwei-doushu/blob/ff9a1470ebe652e57b9d690f5d01db9a04f47aae/lib/ziwei/school-data.ts)，只取所需的輔雜曜資料並統一繁體名稱；來源、地支順序、亮度編碼與完整 MIT 授權一同保存在 `data/ziwei_brightness.json`。該資料表為第三方參考，不是文墨天機官方公開表。
 
 ## 西洋本命與匯出 API
