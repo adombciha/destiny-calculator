@@ -22,6 +22,7 @@
 - 每個系統的結果只有一個狀態（ok／partial／error），頁面頂端橫幅、圖表面板、側欄標示、下載按鈕標籤與 JSON 匯出都讀它。原本西洋時間主星失敗或高緯度宮位無解時，只有西洋面板有提示，匯出卻是 `partial`；現在頂端橫幅也會列出「西洋占星（時間主星）」之類的部分失敗。`destiny-report-v2` 的 partial 結果新增 `problems`（`houses`／`timing` → 原因）。`systems.py` 新增 `SystemStatus`、`system_status()`、`PART_LABELS`，`RenderContext.timing_error` 改為 `statuses`（#15）。
 - 紫微：閏月十六日起（含閏月最後一天）23 時出生，命宮、身宮與按月安的星曜改取次月。原本引擎在晚子時不做閏月修正，同一張盤的子斗用次月、命宮用本月，兩者互相矛盾。現在程式以次日子時排盤；閏月十五日及之前、非閏月與其他時辰的結果不變，`lunar_date` 仍顯示實際出生日，流年、流月預測也一併套用（#17）。
 - sdist 新增 `MANIFEST.in`，納入 `tests/fixtures/*.json`（含 `western_reference.json`）。從解開的 sdist 執行測試時，不再因缺少西洋參考資料而失敗（#4）。`PLAN.md` 與 `data/ephemeris/` 不會進入 sdist。
+- AI 問答摘要：極圈內出生、西洋宮位算不出時，西洋占星段落附上「無法計算的部分」與原因，不再只送出 null 的上升與天頂（#26）。
 
 ### Tests
 
