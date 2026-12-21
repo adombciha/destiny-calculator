@@ -2,17 +2,17 @@
 
 from collections.abc import Iterable
 from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta, timezone
+from datetime import UTC, datetime
 from importlib.metadata import version
 from itertools import combinations
 
 from lunar_python import Lunar, Solar
 from lunar_python.util import LunarUtil
 
+from .calendar_rules import CALENDAR_TIMEZONE, calendar_datetime, natal_gan_zhi, solar
 from .models import BirthData
 from .time_utils import MAX_FLOW_YEARS, shift_local_years, validate_flow_years
 
-CALENDAR_TIMEZONE = timezone(timedelta(hours=8))
 TRADITIONAL = str.maketrans({"财": "財", "伤": "傷", "杀": "殺"})
 
 HEAVENLY_STEMS = frozenset("甲乙丙丁戊己庚辛壬癸")
@@ -123,20 +123,6 @@ class BaziChart:
     relations: tuple[BaziRelation, ...] = ()
 
 
-def _solar(value: datetime) -> Solar:
-    return Solar.fromYmdHms(
-        value.year, value.month, value.day, value.hour, value.minute, value.second
-    )
-
-
-def _calendar_datetime(solar: Solar) -> datetime:
-    return datetime(
-        solar.getYear(), solar.getMonth(), solar.getDay(),
-        solar.getHour(), solar.getMinute(), solar.getSecond(),
-        tzinfo=CALENDAR_TIMEZONE,
-    )
-
-
 def _normalize_pillar_entry(label: str, item: Pillar | str) -> tuple[str, str, str]:
     if not isinstance(label, str) or not label.strip():
         raise ValueError("pillar label must be a non-empty string.")
@@ -237,7 +223,7 @@ def _with_period_relations(
     )
 
 
-def _pillar(gan_zhi: str, day_stem: str) -> Pillar:
+def pillar(gan_zhi: str, day_stem: str) -> Pillar:
     stem, branch = gan_zhi
     hidden = tuple(LunarUtil.ZHI_HIDE_GAN[branch])
     return Pillar(
@@ -257,22 +243,22 @@ def _li_chun(year: int) -> Solar:
 
 def _flow_year(query: datetime, lunar: Lunar, day_stem: str) -> BaziPeriod:
     year = lunar.getSolar().getYear()
-    spring = _calendar_datetime(_li_chun(year))
+    spring = calendar_datetime(_li_chun(year))
     if query.astimezone(UTC) < spring.astimezone(UTC):
-        start, end = _calendar_datetime(_li_chun(year - 1)), spring
+        start, end = calendar_datetime(_li_chun(year - 1)), spring
     else:
-        start, end = spring, _calendar_datetime(_li_chun(year + 1))
+        start, end = spring, calendar_datetime(_li_chun(year + 1))
     return BaziPeriod(
-        _pillar(lunar.getEightChar().getYear(), day_stem),
+        pillar(lunar.getEightChar().getYear(), day_stem),
         start.astimezone(query.tzinfo), end.astimezone(query.tzinfo),
     )
 
 
 def _flow_month(query: datetime, lunar: Lunar, day_stem: str) -> BaziPeriod:
     return BaziPeriod(
-        _pillar(lunar.getEightChar().getMonth(), day_stem),
-        _calendar_datetime(lunar.getPrevJie().getSolar()).astimezone(query.tzinfo),
-        _calendar_datetime(lunar.getNextJie().getSolar()).astimezone(query.tzinfo),
+        pillar(lunar.getEightChar().getMonth(), day_stem),
+        calendar_datetime(lunar.getPrevJie().getSolar()).astimezone(query.tzinfo),
+        calendar_datetime(lunar.getNextJie().getSolar()).astimezone(query.tzinfo),
     )
 
 
@@ -304,7 +290,7 @@ def _flow_forecast(
         cursor = start
         while cursor < end:
             local_cursor = cursor.astimezone(zone)
-            lunar = _solar(cursor.astimezone(CALENDAR_TIMEZONE)).getLunar()
+            lunar = solar(cursor.astimezone(CALENDAR_TIMEZONE)).getLunar()
             if not annual or annual[-1].ends_at.astimezone(UTC) <= cursor:
                 annual.append(
                     _with_period_relations(
@@ -340,18 +326,15 @@ def calculate_bazi(
     if not isinstance(birth, BirthData):
         raise ValueError("birth must be a BirthData.")
     query = birth.resolve_query_time(query_datetime, fold=fold)
-    local_eight = _solar(birth.resolved_datetime).getLunar().getEightChar()
-    local_eight.setSect(2)
-
-    # The engine's solar terms are fixed UTC+8, not historical Asia/Shanghai time.
+    year_gz, month_gz, day_gz, hour_gz = natal_gan_zhi(birth)
+    day_stem = day_gz[0]
+    year_pillar, month_pillar, day_pillar, hour_pillar = (
+        pillar(gz, day_stem) for gz in (year_gz, month_gz, day_gz, hour_gz)
+    )
+    # Only the luck cycles still need the engine's eight-char object.
     calendar_birth = birth.utc_datetime.astimezone(CALENDAR_TIMEZONE)
-    calendar_eight = _solar(calendar_birth).getLunar().getEightChar()
+    calendar_eight = solar(calendar_birth).getLunar().getEightChar()
     calendar_eight.setSect(2)
-    day_stem = local_eight.getDayGan()
-    year_pillar = _pillar(calendar_eight.getYear(), day_stem)
-    month_pillar = _pillar(calendar_eight.getMonth(), day_stem)
-    day_pillar = _pillar(local_eight.getDay(), day_stem)
-    hour_pillar = _pillar(local_eight.getTime(), day_stem)
     natal_pillars = (
         ("年", year_pillar),
         ("月", month_pillar),
@@ -365,13 +348,13 @@ def calculate_bazi(
     luck_periods = []
     for cycle in yun.getDaYun((2100 - calendar_birth.year) // 10 + 2)[1:]:
         index = cycle.getIndex() - 1
-        starts_at = _calendar_datetime(start_solar.nextYear(index * 10)).astimezone(zone)
-        ends_at = _calendar_datetime(start_solar.nextYear((index + 1) * 10)).astimezone(zone)
+        starts_at = calendar_datetime(start_solar.nextYear(index * 10)).astimezone(zone)
+        ends_at = calendar_datetime(start_solar.nextYear((index + 1) * 10)).astimezone(zone)
         if starts_at.year > 2099:
             break
         luck_periods.append(
             _with_period_relations(
-                BaziPeriod(_pillar(cycle.getGanZhi(), day_stem), starts_at, ends_at),
+                BaziPeriod(pillar(cycle.getGanZhi(), day_stem), starts_at, ends_at),
                 natal_pillars,
                 "大運",
             )
@@ -385,7 +368,7 @@ def calculate_bazi(
         None,
     )
 
-    query_lunar = _solar(query.astimezone(CALENDAR_TIMEZONE)).getLunar()
+    query_lunar = solar(query.astimezone(CALENDAR_TIMEZONE)).getLunar()
 
     return BaziChart(
         birth=birth,
@@ -397,7 +380,7 @@ def calculate_bazi(
         luck_start_offset=(
             yun.getStartYear(), yun.getStartMonth(), yun.getStartDay(), yun.getStartHour()
         ),
-        luck_starts_at=_calendar_datetime(start_solar).astimezone(zone),
+        luck_starts_at=calendar_datetime(start_solar).astimezone(zone),
         luck_periods=tuple(luck_periods),
         query_datetime=query,
         current_luck=current_luck,

@@ -8,7 +8,8 @@ from typing import Literal
 from lunar_python import Lunar
 from lunar_python.util import LunarUtil
 
-from .bazi import CALENDAR_TIMEZONE, Pillar, _calendar_datetime, _solar, calculate_bazi
+from .bazi import Pillar, pillar
+from .calendar_rules import CALENDAR_TIMEZONE, calendar_datetime, natal_gan_zhi, solar
 from .models import BirthData
 from .timing import TimingPeriod
 
@@ -117,9 +118,9 @@ def _yuan_tang(bits: int, hour_branch: int, birth: BirthData) -> int:
         line = half * 3 + hour % 3
         if (bits == 63 and birth.gender == "female") or (bits == 0 and birth.gender == "male"):
             instant = birth.utc_datetime.astimezone(CALENDAR_TIMEZONE)
-            terms = _solar(instant).getLunar().getJieQiTable()
+            terms = solar(instant).getLunar().getJieQiTable()
             summer = (
-                _calendar_datetime(terms["夏至"]) <= instant < _calendar_datetime(terms["DONG_ZHI"])
+                calendar_datetime(terms["夏至"]) <= instant < calendar_datetime(terms["DONG_ZHI"])
             )
             if summer == (bits == 0):
                 return 5 - line
@@ -162,8 +163,8 @@ def _annual_lines(bits: int, line: int, start_year: int) -> Iterator[tuple[int, 
 
 
 def _new_year(year: int, zone: tzinfo) -> datetime:
-    solar = Lunar.fromYmd(year, 1, 1).getSolar()
-    midnight = datetime(solar.getYear(), solar.getMonth(), solar.getDay(), tzinfo=zone)
+    day = Lunar.fromYmd(year, 1, 1).getSolar()
+    midnight = datetime(day.getYear(), day.getMonth(), day.getDay(), tzinfo=zone)
     return midnight.astimezone(UTC).astimezone(zone)
 
 
@@ -209,13 +210,13 @@ def calculate_heluo(birth: BirthData) -> HeluoChart:
     """Apply the 1929 edition's natal rules and advance nominal age at local Lunar New Year."""
     if not isinstance(birth, BirthData):
         raise ValueError("birth must be a BirthData.")
-    bazi = calculate_bazi(birth, birth.local_datetime, fold=birth.fold)
-    pillars = (bazi.year, bazi.month, bazi.day, bazi.hour)
+    year_gz, month_gz, day_gz, hour_gz = natal_gan_zhi(birth)
+    pillars = tuple(pillar(gz, day_gz[0]) for gz in (year_gz, month_gz, day_gz, hour_gz))
     heaven, earth = _heaven_earth(pillars)
-    lunar = _solar(birth.resolved_datetime).getLunar()
+    lunar = solar(birth.resolved_datetime).getLunar()
     birth_year = lunar.getYear()
     male = birth.gender == "male"
-    heaven_above = (bazi.year.gan_zhi[0] in "甲丙戊庚壬") == male
+    heaven_above = (pillars[0].gan_zhi[0] in "甲丙戊庚壬") == male
     # The upper yuan begins in 1864 and the three yuan each run for 60 lunar years.
     center = ("艮" if male else "坤", "艮" if heaven_above else "坤", "離" if male else "兌")[
         (birth_year - 1864) // 60 % 3
@@ -224,7 +225,7 @@ def calculate_heluo(birth: BirthData) -> HeluoChart:
     if not heaven_above:
         upper, lower = lower, upper
     bits = (upper << 3) | lower
-    hour_branch = "子丑寅卯辰巳午未申酉戌亥".index(bazi.hour.gan_zhi[1])
+    hour_branch = "子丑寅卯辰巳午未申酉戌亥".index(pillars[3].gan_zhi[1])
     earlier = bits, _yuan_tang(bits, hour_branch, birth)
     later = _later_heaven(*earlier, abs(lunar.getMonth()))
     return HeluoChart(

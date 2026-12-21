@@ -8,7 +8,7 @@ from itertools import accumulate, pairwise
 from math import isfinite
 from pathlib import Path
 
-from .bazi import CALENDAR_TIMEZONE, _solar
+from .calendar_rules import CALENDAR_TIMEZONE, solar
 from .models import BirthData
 from .time_utils import shift_local_years
 from .timing import TimingPeriod
@@ -248,7 +248,7 @@ def calculate_qizheng(birth: BirthData, *, ephemeris_path: str | Path) -> Qizhen
     hour_branch = int((apparent_day * 24 + 1) // 2) % 12
     ming_longitude = _ming_longitude(luminaries[0].longitude, hour_branch)
     ming_mansion, ming_mansion_degree = _mansion(ming_longitude)
-    year_ganzhi = _solar(birth.utc_datetime.astimezone(CALENDAR_TIMEZONE)).getLunar().getYearInGanZhiExact()
+    year_ganzhi = solar(birth.utc_datetime.astimezone(CALENDAR_TIMEZONE)).getLunar().getYearInGanZhiExact()
     stem = _STEMS.index(year_ganzhi[0])
     names = {body.code: body.name for body in luminaries}
     transformation_codes = _TRANSFORMATION_BODIES[stem:] + _TRANSFORMATION_BODIES[:stem]

@@ -14,6 +14,7 @@
 ### Changed
 
 - 匯出格式升為 `destiny-report-v2`。八字、紫微、西洋的 `rules_version` 欄位改名為 `rule_version`，命盤物件與 JSON 都一樣，沒有保留舊名稱；讀 v1 報告的程式要改欄位名。各系統的特性（是否隨查詢時刻變動、是否有運限期間、運限層級名稱）集中在 `destiny_calculator.systems`，`export.py`、`app.py` 與 `app_ui/classic.py` 不再各自維護一份（#14）。
+- 新增 `calendar_rules.py`，本命四柱干支的規則只寫一處；河洛、九星不再呼叫整個 `calculate_bazi`，八字失敗時不會連帶失敗；稱骨、宿曜、七政不再 import `bazi` 的私有函式。`bazi._pillar` 改名為 `bazi.pillar`。結果不變（#18 第一部分）。
 
 ### Fixed
 

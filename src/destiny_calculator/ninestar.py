@@ -2,7 +2,7 @@
 
 from dataclasses import dataclass
 
-from .bazi import calculate_bazi
+from .calendar_rules import natal_gan_zhi
 from .models import BirthData
 
 NINESTAR_RULE_VERSION = "ninestar-kigaku-v1"
@@ -38,8 +38,8 @@ def calculate_ninestar(birth: BirthData) -> NineStarChart:
     """Years change at the exact 立春 instant and months at each 節, as in the BaZi pillars."""
     if not isinstance(birth, BirthData):
         raise ValueError("birth must be a BirthData.")
-    bazi = calculate_bazi(birth, birth.local_datetime, fold=birth.fold)
-    year_branch, month_branch = bazi.year.gan_zhi[1], bazi.month.gan_zhi[1]
+    year_gz, month_gz, _, _ = natal_gan_zhi(birth)
+    year_branch, month_branch = year_gz[1], month_gz[1]
     civil_year = birth.local_datetime.year
     # The solar year is the civil year or the one before; 4 CE was a 子 year.
     solar_year = next(y for y in (civil_year, civil_year - 1, civil_year + 1) if _BRANCHES[(y - 4) % 12] == year_branch)
