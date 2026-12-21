@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 
 from .export import export_chart_json
+from .systems import PART_LABELS, system_status
 from .western import format_zodiac
 
 TOPICS: dict[str, tuple[str, ...]] = {
@@ -166,6 +167,10 @@ def build_brief(report, topic: str = DEFAULT_TOPIC, *, limit: int = MAX_BRIEF_CH
         brief["未來流年"] = forecast
     if "western" in charts:
         brief["西洋占星"] = _western(charts["western"], query)
+    for name, key in (("bazi", "八字"), ("ziwei", "紫微斗數"), ("western", "西洋占星")):
+        problems = system_status(charts[name]).problems if name in charts else {}
+        if problems:
+            brief[key]["無法計算的部分"] = {PART_LABELS[p]: reason for p, reason in problems.items()}
     missing = [name for name in ("bazi", "ziwei", "western") if name in errors]
     if missing:
         brief["無法計算"] = {name: errors[name] for name in missing}

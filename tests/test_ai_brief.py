@@ -107,6 +107,35 @@ class BuildBriefTests(unittest.TestCase):
         self.assertIsNone(brief["西洋占星"]["上升"])
         self.assertTrue(brief["西洋占星"]["行星"])
 
+    @unittest.skipUnless(HAS_WESTERN, "Install the western extra and ephemeris to check the western summary.")
+    def test_polar_birthplace_tells_why_houses_are_missing(self):
+        from destiny_calculator import calculate_western
+        from destiny_calculator.systems import system_status
+
+        report = _report(BirthPlace("特羅姆瑟", 69.6492, 18.9553, "Europe/Oslo"))
+        birth, query, charts, errors = report
+        western = calculate_western(birth, ephemeris_path=EPHEMERIS)
+        charts = dict(charts, western=western)
+        text = build_brief((birth, query, charts, errors), "整體")
+        self.assertLessEqual(len(text), MAX_BRIEF_CHARS)
+        brief = json.loads(text)
+        self.assertEqual(
+            brief["西洋占星"]["無法計算的部分"],
+            {"宮位": system_status(western).problems["houses"]},
+        )
+        self.assertIsNone(brief["西洋占星"]["上升"])
+
+    @unittest.skipUnless(HAS_WESTERN, "Install the western extra and ephemeris to check the western summary.")
+    def test_ordinary_birthplace_has_no_partial_field(self):
+        from destiny_calculator import calculate_western
+
+        birth, query, charts, errors = self.report
+        charts = dict(charts, western=calculate_western(birth, ephemeris_path=EPHEMERIS))
+        brief = json.loads(build_brief((birth, query, charts, errors), "整體"))
+        self.assertNotIn("無法計算的部分", brief["西洋占星"])
+        self.assertNotIn("無法計算的部分", brief["八字"])
+        self.assertNotIn("無法計算的部分", brief["紫微斗數"])
+
     def test_still_too_long_after_every_drop_says_so(self):
         brief = json.loads(build_brief(self.report, "流年", limit=10))
         self.assertTrue(brief["仍超過長度上限"])
