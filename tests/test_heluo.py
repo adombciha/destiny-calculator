@@ -3,6 +3,7 @@ import unittest
 from datetime import UTC, datetime, timedelta
 from itertools import pairwise
 
+from destiny_calculator.calendar_rules import solar
 from destiny_calculator.export import export_chart_json
 from destiny_calculator.heluo import (
     _hexagram,
@@ -134,6 +135,14 @@ class HeluoTests(unittest.TestCase):
                 annual = next(period for period in chart.periods if period.level == 2)
                 self.assertEqual(annual.starts_at.astimezone(UTC), birth.utc_datetime)
                 self.assertEqual(annual.ends_at.date().isoformat(), end_date)
+
+    def test_heluo_leap_month_counts_as_the_same_numbered_month(self):
+        birth = BirthData(datetime(1952, 6, 29, 18), self.taipei, "male")
+        self.assertEqual(solar(birth.resolved_datetime).getLunar().getMonth(), -5)
+        chart = calculate_heluo(birth)
+        self.assertEqual((chart.earlier_heaven.name, chart.earlier_heaven.line_name), ("坎", "上六"))
+        # Counting the leap 5th month as the 6th month (even) would give 井 instead of 渙.
+        self.assertEqual(chart.later_heaven.name, "渙")
 
 
 if __name__ == "__main__":

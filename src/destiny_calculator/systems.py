@@ -3,7 +3,7 @@
 from collections.abc import Mapping
 from dataclasses import dataclass
 from types import MappingProxyType
-from typing import Literal
+from typing import Literal, NamedTuple
 
 from .bazi import BaziChart
 from .birthday_card import BirthdayCardChart
@@ -18,6 +18,11 @@ from .xiuyao import XiuyaoChart
 from .ziwei import ZiweiChart
 
 
+class LeapMonthRule(NamedTuple):
+    rule: str
+    source: str
+
+
 @dataclass(frozen=True, slots=True)
 class SystemInfo:
     name: str
@@ -25,6 +30,7 @@ class SystemInfo:
     uses_query: bool = False  # chart depends on the query time (bazi, ziwei)
     has_periods: bool = False  # chart.periods feed the timeline (jyotish, qizheng, heluo)
     timing_levels: Mapping[str, tuple[str, ...]] = MappingProxyType({})  # method -> level names, index = level - 1
+    leap_month: LeapMonthRule | None = None  # None: the system does not use Chinese lunar months
 
 
 # Order is the JSON key order of export reports; the app keeps its own tab order.
@@ -32,7 +38,15 @@ SYSTEM_CATALOG = {
     info.name: info
     for info in (
         SystemInfo("bazi", BaziChart, uses_query=True),
-        SystemInfo("ziwei", ZiweiChart, uses_query=True),
+        SystemInfo(
+            "ziwei",
+            ZiweiChart,
+            uses_query=True,
+            leap_month=LeapMonthRule(
+                "閏月十五日前依本月，十六日起依次月",
+                "iztro 預設與知命八字；《紫微斗數全書》原文整個閏月算下月，未採用",
+            ),
+        ),
         SystemInfo("western", WesternChart, timing_levels=MappingProxyType({
             "annual_profections": ("年度小限",),
             "firdaria": ("法達大限", "法達小限"),
@@ -45,14 +59,37 @@ SYSTEM_CATALOG = {
         SystemInfo("qizheng", QizhengChart, has_periods=True, timing_levels=MappingProxyType({
             "qizheng": ("七政大限", "七政小限／行度"),
         })),
-        SystemInfo("heluo", HeluoChart, has_periods=True, timing_levels=MappingProxyType({
-            "heluo": ("河洛大運", "河洛流年"),
-        })),
+        SystemInfo(
+            "heluo",
+            HeluoChart,
+            has_periods=True,
+            timing_levels=MappingProxyType({
+                "heluo": ("河洛大運", "河洛流年"),
+            }),
+            leap_month=LeapMonthRule(
+                "閏月照同號月，只影響坎、屯、蹇三卦的陽月／陰月例外",
+                "未查證",
+            ),
+        ),
         SystemInfo("ninestar", NineStarChart),
         SystemInfo("birthday_card", BirthdayCardChart),
         SystemInfo("tzolkin", TzolkinChart),
-        SystemInfo("chenggu", ChengguChart),
-        SystemInfo("xiuyao", XiuyaoChart),
+        SystemInfo(
+            "chenggu",
+            ChengguChart,
+            leap_month=LeapMonthRule(
+                "閏月十五日前依本月，十六日起依次月",
+                "常見說法，只有網頁來源，未見古籍規定",
+            ),
+        ),
+        SystemInfo(
+            "xiuyao",
+            XiuyaoChart,
+            leap_month=LeapMonthRule(
+                "閏月照同號月",
+                "日本宿曜多數派；《宿曜經》原文未提閏月",
+            ),
+        ),
     )
 }
 TIMING_LEVELS = {m: names for s in SYSTEM_CATALOG.values() for m, names in s.timing_levels.items()}
