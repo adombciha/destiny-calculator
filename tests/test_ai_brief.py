@@ -136,6 +136,35 @@ class BuildBriefTests(unittest.TestCase):
         self.assertNotIn("無法計算的部分", brief["八字"])
         self.assertNotIn("無法計算的部分", brief["紫微斗數"])
 
+    @unittest.skipUnless(HAS_WESTERN, "Install the western extra and ephemeris to check the western summary.")
+    def test_polar_partial_field_is_dropped_together_with_the_western_section(self):
+        from destiny_calculator import calculate_western
+
+        birth, query, charts, errors = _report(BirthPlace("特羅姆瑟", 69.6492, 18.9553, "Europe/Oslo"))
+        charts = dict(charts, western=calculate_western(birth, ephemeris_path=EPHEMERIS))
+        brief = json.loads(build_brief((birth, query, charts, errors), "整體", limit=10))
+        self.assertNotIn("西洋占星", brief)
+        self.assertNotIn("無法計算的部分", json.dumps(brief, ensure_ascii=False))
+
+    @unittest.skipUnless(HAS_WESTERN, "Install the western extra and ephemeris to check the western summary.")
+    def test_polar_partial_field_leaves_other_systems_and_error_listing_alone(self):
+        from destiny_calculator import calculate_western
+
+        birth, query, charts, _ = _report(BirthPlace("特羅姆瑟", 69.6492, 18.9553, "Europe/Oslo"))
+        charts = dict(charts, western=calculate_western(birth, ephemeris_path=EPHEMERIS))
+        brief = json.loads(build_brief((birth, query, charts, {}), "整體"))
+        self.assertNotIn("無法計算的部分", brief["八字"])
+        self.assertNotIn("無法計算的部分", brief["紫微斗數"])
+        self.assertNotIn("無法計算", brief)
+        self.assertTrue(brief["西洋占星"]["行星"])
+
+    def test_whole_system_failure_keeps_top_level_listing_only(self):
+        report = _report(errors={"western": "boom"})
+        brief = json.loads(build_brief(report, "整體"))
+        self.assertEqual(brief["無法計算"], {"western": "boom"})
+        self.assertNotIn("西洋占星", brief)
+        self.assertNotIn("無法計算的部分", json.dumps(brief, ensure_ascii=False))
+
     def test_still_too_long_after_every_drop_says_so(self):
         brief = json.loads(build_brief(self.report, "流年", limit=10))
         self.assertTrue(brief["仍超過長度上限"])
