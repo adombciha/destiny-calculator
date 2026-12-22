@@ -23,6 +23,7 @@
 
 ### Fixed
 
+- AI 問答：設了 `CLAUDE_CONFIG_DIR` 或 `CODEX_HOME` 時，改從那個資料夾判斷 Claude、ChatGPT 是否已登入。原本只看預設資料夾，登入成功後仍顯示「還沒登入」，預設資料夾留有舊登入檔時則誤顯示已登入。
 - AI 問答：環境設了 Microsoft Foundry、Bedrock Mantle、Claude Platform on AWS、Google Cloud（Anthropic 代管）的切換變數，或 `ANTHROPIC_PROFILE`、`ANTHROPIC_FEDERATION_RULE_ID` 時，不再傳給 Claude，避免改走按量計費的服務。
 - 紫微的農曆日期改與 lunar-python 一致：izthon 0.2.0 的農曆表在 1933、1954、1956、2033、2060 年有錯，出生於 1933-07-22–08-20、1954-11-25–12-24、1956-12-02–31、2033-08-25–2034-01-19、2060-04-30–05-29 的紫微命盤原本差一天（星曜位置不同），查詢這些日期的流月也錯；2033 年閏月由閏七月改為閏十一月。
 - 每個系統的結果只有一個狀態（ok／partial／error），頁面頂端橫幅、圖表面板、側欄標示、下載按鈕標籤與 JSON 匯出都讀它。原本西洋時間主星失敗或高緯度宮位無解時，只有西洋面板有提示，匯出卻是 `partial`；現在頂端橫幅也會列出「西洋占星（時間主星）」之類的部分失敗。`destiny-report-v2` 的 partial 結果新增 `problems`（`houses`／`timing` → 原因）。`systems.py` 新增 `SystemStatus`、`system_status()`、`PART_LABELS`，`RenderContext.timing_error` 改為 `statuses`（#15）。
