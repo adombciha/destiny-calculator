@@ -1,14 +1,18 @@
 import ast
 import re
 import unittest
-from datetime import datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from unittest import mock
 from zoneinfo import ZoneInfo
 
+from izthon.util import time_to_index
 from lunar_python import Solar
 
-from destiny_calculator import bazi, calendar_rules, chenggu, heluo, ninestar, qizheng, xiuyao
+import destiny_calculator
+from destiny_calculator import (
+    bazi, calendar_rules, chenggu, export, heluo, ninestar, qizheng, time_utils, xiuyao, ziwei,
+)
 from destiny_calculator.bazi import Pillar, calculate_bazi, pillar
 from destiny_calculator.calendar_rules import CALENDAR_TIMEZONE, calendar_datetime, natal_gan_zhi, solar
 from destiny_calculator.chenggu import calculate_chenggu
@@ -247,6 +251,77 @@ class CalendarRulesTests(unittest.TestCase):
                         removed_names | {"CALENDAR_TIMEZONE"},
                         f"{path.name} still accesses bazi.{node.attr}",
                     )
+
+    def test_local_time_rules_live_only_in_calendar_rules(self):
+        for name in (
+            "AmbiguousTimeError", "NonexistentTimeError", "get_timezone",
+            "resolve_local_time", "shift_local_years",
+        ):
+            with self.subTest(name):
+                self.assertTrue(hasattr(calendar_rules, name))
+                self.assertFalse(hasattr(time_utils, name))
+        self.assertIs(destiny_calculator.resolve_local_time, calendar_rules.resolve_local_time)
+
+    def test_supported_years_bound_local_time(self):
+        self.assertEqual((calendar_rules.FIRST_YEAR, calendar_rules.LAST_YEAR), (1900, 2099))
+        for value in (datetime(1900, 1, 1), datetime(2099, 12, 31, 23, 59)):
+            self.assertEqual(calendar_rules.resolve_local_time(value, "UTC"), value.replace(tzinfo=UTC))
+        for year in (1899, 2100):
+            with self.subTest(year), self.assertRaises(ValueError):
+                calendar_rules.resolve_local_time(datetime(year, 1, 1), "UTC")
+
+    def test_late_zi_belongs_to_the_next_day(self):
+        for local in (datetime(2023, 6, 15, 22, 59), datetime(2023, 6, 15)):
+            self.assertEqual(calendar_rules.roll_late_zi(local), local)
+        for local, expected in (
+            (datetime(2023, 6, 15, 23), date(2023, 6, 16)),
+            (datetime(2023, 6, 15, 23, 59), date(2023, 6, 16)),
+            (datetime(2023, 12, 31, 23), date(2024, 1, 1)),
+        ):
+            with self.subTest(local):
+                self.assertEqual(calendar_rules.roll_late_zi(local).date(), expected)
+
+    def test_hour_branch_index_matches_izthon(self):
+        for hour in range(24):
+            with self.subTest(hour):
+                self.assertEqual(calendar_rules.hour_branch_index(hour), time_to_index(hour) % 12)
+        self.assertEqual([calendar_rules.hour_branch_index(h) for h in (22, 23, 0, 1)], [11, 0, 0, 1])
+
+    def test_local_midnight_uses_first_valid_instant_when_skipped(self):
+        for day, zone, expected in (
+            (date(2018, 11, 4), "America/Sao_Paulo", "2018-11-04T01:00:00-02:00"),
+            (date(2018, 11, 4), "Asia/Taipei", "2018-11-04T00:00:00+08:00"),
+        ):
+            with self.subTest(zone):
+                self.assertEqual(calendar_rules.local_midnight(day, ZoneInfo(zone)).isoformat(), expected)
+
+    def test_export_imports_no_private_names_from_chart_modules(self):
+        tree = ast.parse(Path(export.__file__).read_text(encoding="utf-8"))
+        private = [
+            f"{node.module}.{alias.name}"
+            for node in ast.walk(tree)
+            if isinstance(node, ast.ImportFrom) and node.module in ("bazi", "ziwei")
+            for alias in node.names
+            if alias.name.startswith("_")
+        ]
+        self.assertEqual(private, [])
+
+    def test_lunar_engines_agree_around_solar_terms_and_2300(self):
+        # 1933, 1954, 1956, 2033 and 2060 are the years where izthon's own lunar table is wrong.
+        mismatches = []
+        for year in sorted({*range(1901, 2100, 5), 1933, 1954, 1956, 2033, 2060}):
+            for term in Solar.fromYmd(year, 7, 1).getLunar().getJieQiTable().values():
+                instant = calendar_datetime(term).replace(tzinfo=None)
+                if instant.date() > date(2099, 12, 31):
+                    continue
+                for value in (instant, instant.replace(hour=23, minute=0, second=0)):
+                    lunar = solar(value).getLunar()
+                    other = ziwei.solar_to_lunar(value.date())
+                    expected = (lunar.getYear(), abs(lunar.getMonth()), lunar.getDay(), lunar.getMonth() < 0)
+                    actual = (other.lunar_year, other.lunar_month, other.lunar_day, other.is_leap)
+                    if actual != expected:
+                        mismatches.append((value, expected, actual))
+        self.assertEqual(mismatches, [])
 
 
 if __name__ == "__main__":

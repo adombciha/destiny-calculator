@@ -98,7 +98,7 @@ SUBMODULE_AND_REPORT_CHILD = textwrap.dedent('''
     from destiny_calculator.export import export_chart_json, export_report_json
     from destiny_calculator.heluo import calculate_heluo
     from destiny_calculator.models import BirthData, BirthPlace
-    from destiny_calculator.time_utils import resolve_local_time
+    from destiny_calculator.calendar_rules import resolve_local_time
     from destiny_calculator.timing import timing_window
     from destiny_calculator.ziwei import calculate_ziwei
 

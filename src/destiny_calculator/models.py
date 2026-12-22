@@ -5,7 +5,7 @@ from datetime import UTC, datetime
 from math import isfinite
 from typing import Literal
 
-from .time_utils import get_timezone, resolve_local_time
+from .calendar_rules import get_timezone, resolve_local_time
 
 
 @dataclass(frozen=True, slots=True)

@@ -1,9 +1,8 @@
 """Yuan Tiangang bone weight (袁天罡稱骨): lunar year, month, day and hour weights in qian."""
 
 from dataclasses import dataclass
-from datetime import timedelta
 
-from .calendar_rules import solar
+from .calendar_rules import hour_branch_index, roll_late_zi, solar
 from .models import BirthData
 
 CHENGGU_RULE_VERSION = "chenggu-majority-table-v1"
@@ -58,8 +57,8 @@ def calculate_chenggu(birth: BirthData) -> ChengguChart:
     if not isinstance(birth, BirthData):
         raise ValueError("birth must be a BirthData.")
     local = birth.local_datetime
-    hour_branch = _BRANCHES[(local.hour + 1) // 2 % 12]
-    lunar = solar(local + timedelta(hours=1) if local.hour == 23 else local).getLunar()
+    hour_branch = _BRANCHES[hour_branch_index(local.hour)]
+    lunar = solar(roll_late_zi(local)).getLunar()
     month, day = lunar.getMonth(), lunar.getDay()
     leap = month < 0
     # A leap month weighs as its own month through the 15th and as the next month after.

@@ -2,14 +2,16 @@
 
 from collections.abc import Iterator
 from dataclasses import dataclass
-from datetime import UTC, datetime, tzinfo
+from datetime import date, datetime, tzinfo
 from typing import Literal
 
 from lunar_python import Lunar
 from lunar_python.util import LunarUtil
 
 from .bazi import Pillar, pillar
-from .calendar_rules import CALENDAR_TIMEZONE, calendar_datetime, natal_gan_zhi, solar
+from .calendar_rules import (
+    CALENDAR_TIMEZONE, calendar_datetime, local_midnight, natal_gan_zhi, solar,
+)
 from .models import BirthData
 from .timing import TimingPeriod
 
@@ -164,8 +166,7 @@ def _annual_lines(bits: int, line: int, start_year: int) -> Iterator[tuple[int, 
 
 def _new_year(year: int, zone: tzinfo) -> datetime:
     day = Lunar.fromYmd(year, 1, 1).getSolar()
-    midnight = datetime(day.getYear(), day.getMonth(), day.getDay(), tzinfo=zone)
-    return midnight.astimezone(UTC).astimezone(zone)
+    return local_midnight(date(day.getYear(), day.getMonth(), day.getDay()), zone)
 
 
 def _periods(

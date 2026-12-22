@@ -8,9 +8,8 @@ from itertools import accumulate, pairwise
 from math import isfinite
 from pathlib import Path
 
-from .calendar_rules import CALENDAR_TIMEZONE, solar
+from .calendar_rules import CALENDAR_TIMEZONE, LAST_YEAR, shift_local_years, solar
 from .models import BirthData
-from .time_utils import shift_local_years
 from .timing import TimingPeriod
 from .western import PLANETS, EphemerisFile, ephemeris_session, julian_days
 
@@ -187,7 +186,7 @@ def _timing_periods(
         ))
 
     major_years = (edges[-1] + 11) // 12
-    for year in range(max(2100 - birth_time.year, major_years)):
+    for year in range(max(LAST_YEAR + 1 - birth_time.year, major_years)):
         age_months = year * 12
         active = bisect_right(edges, age_months) - 1
         branch = _BRANCHES[(ming_branch - year) % 12]

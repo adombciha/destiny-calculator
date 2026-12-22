@@ -18,6 +18,9 @@ from izthon.star.functional_star import FunctionalStar
 from izthon.util import time_to_index
 
 from . import time_utils
+from .calendar_rules import (
+    LAST_YEAR, hour_branch_index, local_midnight, roll_late_zi, shift_local_years,
+)
 from .models import BirthData
 
 # izthon 0.2.0 ships the common calendar.js lunar table, which is wrong for five lunar years
@@ -193,16 +196,11 @@ def _lunar_day(year: int, month: int, day: int = 1, *, leap: bool = False) -> da
     return date(solar.solar_year, solar.solar_month, solar.solar_day)
 
 
-def _midnight(day: date, zone: tzinfo) -> datetime:
-    # Round-trip to the first valid instant when a local midnight is skipped.
-    return datetime(day.year, day.month, day.day, tzinfo=zone).astimezone(UTC).astimezone(zone)
-
-
 def _period(item: HoroscopeItem, start: date, end: date, zone: tzinfo) -> ZiweiPeriod:
     cycle = _cycle(item)
     return ZiweiPeriod(
         cycle.index, cycle.gan_zhi, cycle.palace_names, cycle.mutagens, cycle.stars,
-        _midnight(start, zone), _midnight(end, zone),
+        local_midnight(start, zone), local_midnight(end, zone),
     )
 
 
@@ -213,7 +211,7 @@ def _natal_chart(birth: BirthData) -> FunctionalAstrolabe:
     if hour_index == 12 and lunar.is_leap and lunar.lunar_day > 15:
         # izthon skips its leap-month fix for late zi (time_index 12); with
         # day_divide="forward" late zi on D is the zi hour of D+1, which it does fix (#17).
-        day, hour_index = day + timedelta(days=1), 0
+        day, hour_index = roll_late_zi(birth.local_datetime).date(), 0
     return by_solar(
         day.isoformat(),
         hour_index,
@@ -261,17 +259,17 @@ def _flow_bounds(
     )
     query = chart.query_datetime
     zone = query.tzinfo
-    requested_start = time_utils.shift_local_years(query, -before)
-    requested_end = time_utils.shift_local_years(query, after)
+    requested_start = shift_local_years(query, -before)
+    requested_end = shift_local_years(query, after)
     start = max(requested_start.astimezone(UTC), chart.birth.utc_datetime).astimezone(zone)
-    end = min(requested_end.astimezone(UTC), _midnight(date(2100, 1, 1), zone).astimezone(UTC))
+    end = min(requested_end.astimezone(UTC), local_midnight(date(LAST_YEAR + 1, 1, 1), zone).astimezone(UTC))
     if start.astimezone(UTC) < end:
         birth_lunar_year = solar_to_lunar(chart.birth.local_datetime.date()).lunar_year
         last_age = max(p.decadal_age_range[1] for p in chart.palaces)
         # Nominal age reaches last_age + 1 at this lunar new year.
         first_unsupported_year = birth_lunar_year + last_age
         if first_unsupported_year <= end.astimezone(zone).year:
-            limit = _midnight(_lunar_day(first_unsupported_year, 1), zone).astimezone(UTC)
+            limit = local_midnight(_lunar_day(first_unsupported_year, 1), zone).astimezone(UTC)
             end = min(end, limit)
     return requested_start, requested_end, start, end.astimezone(zone)
 
@@ -288,7 +286,7 @@ def _browse_years(
     end_utc = end.astimezone(UTC)
     while cursor.astimezone(UTC) < end_utc:
         year = solar_to_lunar(cursor.date()).lunar_year
-        next_year = _midnight(_lunar_day(year + 1, 1), cursor.tzinfo)
+        next_year = local_midnight(_lunar_day(year + 1, 1), cursor.tzinfo)
         periods.append((year, cursor, min(next_year, end, key=lambda value: value.astimezone(UTC))))
         cursor = next_year
     return tuple(periods)
@@ -305,13 +303,13 @@ def _browse_months(start: datetime, end: datetime) -> tuple[tuple[str, datetime,
             half = "前半" if lunar.lunar_day <= 15 else "後半"
             label = f"閏{label}（{half}）"
         _, month_end = _lunar_month_dates(lunar)
-        next_month = _midnight(month_end, cursor.tzinfo)
+        next_month = local_midnight(month_end, cursor.tzinfo)
         periods.append((label, cursor, min(next_month, end, key=lambda value: value.astimezone(UTC))))
         cursor = next_month
     return tuple(periods)
 
 
-def _flow_forecast(
+def flow_forecast(
     chart: ZiweiChart, years: tuple[int, int]
 ) -> dict[str, datetime | list[ZiweiPeriod]]:
     requested_start, requested_end, start, end = _flow_bounds(chart, years)
@@ -392,7 +390,7 @@ def calculate_ziwei(
         body=natal.body,
         five_elements_class=natal.five_elements_class,
         zi_dou=BRANCHES[
-            (time_to_index(birth.local_datetime.hour) % 12 - birth_lunar.lunar_month
+            (hour_branch_index(birth.local_datetime.hour) - birth_lunar.lunar_month
              - int(birth_lunar.is_leap and birth_lunar.lunar_day > 15) + 1) % 12
         ],
         palaces=palaces,
