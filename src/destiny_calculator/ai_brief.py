@@ -114,6 +114,13 @@ def _ziwei(chart, query, topic) -> tuple[dict, dict, list]:
     years = (0, _FORECAST_YEARS) if topic == "流年" else (0, 0)
     d = _data(chart, query, years)
     palaces = d["palaces"]
+    luck = (
+        {"干支": d["current_luck"]["gan_zhi"], "四化": d["current_luck"]["mutagens"],
+         "宮位對應": _palace_roles(d["current_luck"], palaces)}
+        if d.get("current_luck") else None
+    )
+    # Before the first 大限 the engine's current_luck is the 童限, as the page labels it.
+    childhood = d["is_childhood"]
     section = {
         "農曆生日": d["lunar_date"], "命主": d["soul"], "身主": d["body"], "五行局": d["five_elements_class"],
         "虛歲": d["nominal_age"],
@@ -121,8 +128,8 @@ def _ziwei(chart, query, topic) -> tuple[dict, dict, list]:
             p["name"]: {"干支": p["gan_zhi"], "主星": _stars(p["major_stars"]), "身宮": p["is_body_palace"] or None}
             for p in palaces
         },
-        "目前大限": {"干支": d["current_luck"]["gan_zhi"], "四化": d["current_luck"]["mutagens"],
-                   "宮位對應": _palace_roles(d["current_luck"], palaces)} if d.get("current_luck") else None,
+        "目前大限": None if childhood else luck,
+        **({"目前童限": luck} if childhood else {}),
         "流年": {"干支": d["flow_year"]["gan_zhi"], "四化": d["flow_year"]["mutagens"],
                "宮位對應": _palace_roles(d["flow_year"], palaces)},
     }
