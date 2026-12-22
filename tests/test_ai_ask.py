@@ -131,6 +131,18 @@ class RunEngineTests(unittest.TestCase):
                     self.assertNotIn(name, env)
                 self.assertEqual(env["CLAUDE_CODE_OAUTH_TOKEN"], "keep")
 
+    def test_settings_that_only_look_like_provider_switches_reach_the_child(self):
+        # Shares the CLAUDE_CODE_USE_ prefix but has nothing to do with billing.
+        kept = {"CLAUDE_CODE_USE_POWERSHELL_TOOL": "1"}
+        switches = {"CLAUDE_CODE_USE_FOUNDRY": "1", "ANTHROPIC_FEDERATION_RULE_ID": "rule"}
+        with patch.dict(os.environ, kept | switches):
+            _, run = self.run_with("claude-sonnet", _done(out="{}"))
+            self.assertEqual({k: os.environ[k] for k in switches}, switches, "the app's own environment is left alone")
+        env = run.call_args.kwargs["env"]
+        self.assertEqual(env["CLAUDE_CODE_USE_POWERSHELL_TOOL"], "1")
+        for name in switches:
+            self.assertNotIn(name, env)
+
     def test_timeout_is_explained(self):
         outcome, _ = self.run_with("codex", side_effect=subprocess.TimeoutExpired(["codex"], 1))
         self.assertFalse(outcome.ok)
