@@ -646,6 +646,82 @@ class AppTests(unittest.TestCase):
         self.assertTrue(any("不存在" in warning.value for warning in app.warning))
         self.assertFalse(app.exception)
 
+    def test_ambiguous_timeline_jump_preserves_widgets_and_recovery_clears_warning(self):
+        app = self.new_app()
+        app.selectbox(key="city").set_value("手動地點").run()
+        app.text_input(key="place_name").set_value("New York")
+        app.text_input(key="timezone").set_value("America/New_York")
+        app.number_input(key="latitude").set_value(40.7)
+        app.number_input(key="longitude").set_value(-74.0)
+        app.date_input(key="birth_date").set_value(date(2000, 8, 16))
+        app.time_input(key="birth_time").set_value(time(4))
+        app.checkbox(key="use_now").uncheck().run()
+        app.date_input(key="query_date").set_value(date(2025, 1, 1))
+        app.time_input(key="query_time").set_value(time(1, 30))
+        self.submit(app)
+        report = app.session_state["report"]
+
+        app.date_input(key="timing_day_2025-01-01").set_value(date(2025, 11, 2))
+        next(b for b in app.button if b.label == "查看當日運限").click().run()
+        self.assertEqual(app.session_state["report"], report)
+        self.assertEqual(app.session_state["query_date"], date(2025, 1, 1))
+        self.assertEqual(app.session_state["query_time"], time(1, 30))
+        self.assertFalse(app.session_state["use_now"])
+        self.assertTrue(any("第一次" in w.value and "第二次" in w.value for w in app.warning))
+        self.assertFalse(app.exception)
+
+        app.date_input(key="timing_day_2025-01-01").set_value(date(2025, 11, 3))
+        next(b for b in app.button if b.label == "查看當日運限").click().run()
+        self.assertEqual(app.session_state["report"].query.date(), date(2025, 11, 3))
+        self.assertEqual(app.session_state["query_date"], date(2025, 11, 3))
+        self.assertNotIn("navigation_error", app.session_state)
+        self.assertFalse(any("第一次" in w.value and "第二次" in w.value for w in app.warning))
+        self.assertFalse(app.exception)
+
+    def test_back_to_now_resets_ziwei_browse_and_updates_query_state(self):
+        app = self.new_app()
+        app.checkbox(key="use_now").uncheck().run()
+        app.date_input(key="query_date").set_value(date(2023, 3, 25))
+        app.time_input(key="query_time").set_value(time(12, 34, 56))
+        self.submit(app)
+        app.session_state["ziwei_browse_open"] = True
+        app.run()
+        old_anchor = app.session_state["ziwei_browse_anchor"]
+        app.button(key="bazi_next").click().run()
+        self.assertFalse(app.session_state["use_now"])
+        self.assertEqual(app.session_state["ziwei_browse_anchor"], old_anchor)
+
+        app.button(key="bazi_now").click().run()
+        report = app.session_state["report"]
+        self.assertTrue(app.session_state["use_now"])
+        self.assertEqual(app.session_state["query_date"], report.query.date())
+        self.assertEqual(app.session_state["query_time"], report.query.time())
+        self.assertEqual(app.session_state["ziwei_browse_anchor"], report.charts["ziwei"])
+        self.assertNotEqual(app.session_state["ziwei_browse_anchor"], old_anchor)
+        self.assertFalse(app.exception)
+
+    def test_failed_ziwei_browse_keeps_ziwei_mode_and_query_widgets(self):
+        app = self.new_app()
+        app.checkbox(key="use_now").uncheck().run()
+        app.date_input(key="query_date").set_value(date(2023, 3, 25))
+        app.time_input(key="query_time").set_value(time(12, 34, 56))
+        self.submit(app)
+        app.radio(key="ziwei_mode").set_value("本命").run()
+        report = app.session_state["report"]
+        app.session_state["ziwei_browse_open"] = True
+        app.run()
+        later_year = app.number_input(key="ziwei_browse_year").value + 1
+        app.number_input(key="ziwei_browse_year").set_value(later_year).run()
+        with patch("destiny_calculator.calculate_ziwei", side_effect=ValueError("Ziwei down")):
+            app.button(key="ziwei_browse_view").click().run()
+        self.assertEqual(app.session_state["report"], report)
+        self.assertEqual(app.radio(key="ziwei_mode").value, "本命")
+        self.assertEqual(app.session_state["query_date"], date(2023, 3, 25))
+        self.assertEqual(app.session_state["query_time"], time(12, 34, 56))
+        self.assertFalse(app.session_state["use_now"])
+        self.assertTrue(any("Ziwei down" in w.value for w in app.warning))
+        self.assertFalse(app.exception)
+
     @unittest.skipUnless(HAS_WESTERN, "Install western dependencies and ephemeris.")
     def test_inner_tab_selection_survives_month_navigation(self):
         app = self.submit(self.new_app())

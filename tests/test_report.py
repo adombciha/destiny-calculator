@@ -1,6 +1,7 @@
 import importlib.util
 import unittest
 from datetime import UTC, date, datetime
+from unittest.mock import patch
 
 from destiny_calculator import (
     AmbiguousTimeError,
@@ -124,6 +125,98 @@ class MoveQueryTests(unittest.TestCase):
             jump(birth.resolve_query_time(datetime(2025, 1, 1, 2, 30)), date(2026, 3, 8))
         with self.assertRaises(ValueError):
             jump(birth.resolve_query_time(datetime(2025, 1, 1)), date(2024, 11, 2))
+
+    def test_adjacent_month_query_validates_direction_clamps_to_birth_and_steps_back_across_year(self):
+        report = self.report_at(datetime(2027, 1, 10, 12))
+        for name in ("bazi", "ziwei"):
+            chart = report.charts[name]
+            for bad in (0, 2, -2):
+                with self.subTest(name=name, direction=bad):
+                    with self.assertRaises(ValueError):
+                        adjacent_month_query(chart, bad)
+            with self.subTest(name=name, direction=-1):
+                previous = adjacent_month_query(chart, -1)
+                self.assertEqual(previous.year, 2026)
+                moved = self.move(report, previous)
+                self.assert_moved(report, moved, previous.isoformat())
+
+        after_birth = self.report_at(datetime(2000, 9, 15, 12))
+        for name in ("bazi", "ziwei"):
+            with self.subTest(clamped=name):
+                self.assertEqual(
+                    adjacent_month_query(after_birth.charts[name], -1),
+                    self.birth.resolved_datetime,
+                )
+
+    def test_adjacent_month_query_uses_runtime_package_calculators(self):
+        report = self.report_at(datetime(2026, 12, 20, 12))
+        for name, target in (
+            ("bazi", "destiny_calculator.calculate_bazi"),
+            ("ziwei", "destiny_calculator.calculate_ziwei"),
+        ):
+            with (
+                self.subTest(name=name),
+                patch(target, side_effect=ValueError("unavailable")),
+            ):
+                self.assertIsNone(adjacent_month_query(report.charts[name], 1))
+
+    def test_day_query_preserves_seconds_non_birth_fold_and_later_time_on_birth_day(self):
+        birth = BirthData(
+            datetime(2024, 11, 3, 1, 30),
+            BirthPlace("New York", 40.7, -74, "America/New_York"),
+            "female",
+            fold=0,
+        )
+
+        def jump(query, day):
+            return day_query(Report(birth, query, {}, {}), day)
+
+        # Staying on an ambiguous non-birth day keeps the existing fold instead of raising.
+        ambiguous = birth.resolve_query_time(datetime(2025, 11, 2, 1, 30), fold=1)
+        kept = jump(ambiguous, date(2025, 11, 2))
+        self.assertEqual(kept.astimezone(UTC), datetime(2025, 11, 2, 6, 30, tzinfo=UTC))
+
+        # Jumping to birth day with a clock time later than birth keeps that clock time and seconds.
+        later = jump(birth.resolve_query_time(datetime(2025, 1, 1, 12, 34, 56)), date(2024, 11, 3))
+        self.assertEqual(later.isoformat(), "2024-11-03T12:34:56-05:00")
+
+        # Jumping to birth day at the exact birth clock time clamps to birth's resolved instant.
+        at_birth = jump(birth.resolve_query_time(datetime(2025, 1, 1, 1, 30)), date(2024, 11, 3))
+        self.assertEqual(at_birth.astimezone(UTC), datetime(2024, 11, 3, 5, 30, tzinfo=UTC))
+
+    def test_move_query_passes_natal_charts_and_prioritizes_required_error(self):
+        query = self.birth.resolve_query_time(datetime(2026, 12, 20, 12))
+        target = self.birth.resolve_query_time(datetime(2027, 1, 5, 12))
+        natal = {"western": object(), "bazi": "old"}
+        report = Report(self.birth, query, natal, {})
+        received = {}
+
+        def ok_partial(birth, when, *, natal_charts=None):
+            received["birth"] = birth
+            received["when"] = when
+            received["natal_charts"] = natal_charts
+            return {"ziwei": "z"}, {"bazi": "b"}
+
+        moved = move_query(report, target, ok_partial, labels=app.SYSTEMS, required="ziwei")
+        self.assertEqual(received["birth"], self.birth)
+        self.assertEqual(received["when"], target)
+        self.assertIs(received["natal_charts"], natal)
+        self.assertEqual(moved, Report(self.birth, target, {"ziwei": "z"}, {"bazi": "b"}))
+
+        def all_down(birth, when, *, natal_charts=None):
+            return {}, {"ziwei": "Ziwei down", "bazi": "Bazi down"}
+
+        with self.assertRaises(ValueError) as caught:
+            move_query(report, target, all_down, labels=app.SYSTEMS, required="ziwei")
+        self.assertEqual(str(caught.exception), "Ziwei down")
+        self.assertEqual(report.charts, natal)
+
+        def exploding(birth, when, *, natal_charts=None):
+            raise ValueError("boom")
+
+        with self.assertRaisesRegex(ValueError, "boom"):
+            move_query(report, target, exploding, labels=app.SYSTEMS)
+        self.assertEqual(report.query, query)
 
 
 if __name__ == "__main__":
