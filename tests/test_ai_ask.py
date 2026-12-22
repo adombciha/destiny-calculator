@@ -669,6 +669,43 @@ class MovedSignInFolderTests(unittest.TestCase):
         with patch.dict(os.environ, {"CODEX_HOME": str(work_codex)}):
             self.assertFalse(ai_ask.login_status()["codex"])
 
+    def test_moving_one_tool_leaves_the_other_on_its_default_folder(self):
+        self.defaults["claude"].write_text(json.dumps({"claudeAiOauth": {}}))
+        self.defaults["codex"].write_text(json.dumps({"auth_mode": "chatgpt"}))
+        for variable, moved, kept in (("CLAUDE_CONFIG_DIR", "claude", "codex"), ("CODEX_HOME", "codex", "claude")):
+            with self.subTest(variable), patch.dict(os.environ, {variable: str(self.tmp / "not-made-yet")}):
+                status = ai_ask.login_status()
+                self.assertFalse(status[moved], "a missing folder must not fall back to the default")
+                self.assertTrue(status[kept])
+
+    def test_a_damaged_sign_in_file_in_a_moved_folder_means_not_signed_in(self):
+        (self.tmp / ".credentials.json").write_text("not json")
+        (self.tmp / "auth.json").write_text("[]")
+        with patch.dict(os.environ, {"CLAUDE_CONFIG_DIR": str(self.tmp), "CODEX_HOME": str(self.tmp)}):
+            self.assertEqual(ai_ask.login_status(), {"claude": False, "codex": False, "agy": False})
+
+    def test_claude_token_still_counts_when_the_moved_folder_is_empty(self):
+        env = {"CLAUDE_CODE_OAUTH_TOKEN": "t", "CLAUDE_CONFIG_DIR": str(self.tmp / "empty")}
+        with patch.dict(os.environ, env):
+            self.assertTrue(ai_ask.login_status()["claude"])
+
+    def test_signing_in_from_the_page_counts_once_the_cli_has_saved_it(self):
+        # A fake CLI that saves its sign-in where its folder variable says, as the real ones do.
+        cases = (("claude", "CLAUDE_CONFIG_DIR", ".credentials.json", {"claudeAiOauth": {}}),
+                 ("codex", "CODEX_HOME", "auth.json", {"auth_mode": "chatgpt"}))
+        for tool, variable, name, saved in cases:
+            folder = self.tmp / f"work-{tool}"
+            folder.mkdir()
+            script = (f"import os, pathlib; pathlib.Path(os.environ[{variable!r}], {name!r})"
+                      f".write_text({json.dumps(saved)!r})")
+            with (self.subTest(tool), patch.dict(os.environ, {variable: str(folder)}),
+                  patch.dict(ai_ask.LOGIN_COMMANDS, {tool: (sys.executable, "-c", script)})):
+                self.assertFalse(ai_ask.login_status()[tool])
+                login = ai_ask.start_login(tool)
+                self.addCleanup(ai_ask.stop_login, login)
+                self.assertEqual(login.process.wait(timeout=10), 0, ai_ask.login_output(login))
+                self.assertTrue(ai_ask.login_status()[tool])
+
 
 @unittest.skipUnless(HAS_UI, "Install the ui extra to run interface tests.")
 class GeminiSignInTests(unittest.TestCase):
