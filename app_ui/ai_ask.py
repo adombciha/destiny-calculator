@@ -283,8 +283,16 @@ def render(report: Report, *, opened: bool) -> None:
 
 
 # Streamlit's markdown reads "32~41歲…42~51歲" as strikethrough and "$1…$2" as a formula.
-# Code, web addresses, ~~real strikethrough~~ and marks already escaped are left alone.
-_LITERAL_MARKS = re.compile(r"(`+).*?\1|https?://[!-~]+|(?<![\\~])~(?!~)|(?<!\\)\$", re.DOTALL)
+# Code (fenced blocks and single-paragraph spans), web addresses, ~~real strikethrough~~
+# and marks already escaped are left alone.
+_LITERAL_MARKS = re.compile(
+    r"^[ \t]*(`{3,})[^`\n]*\n(?:.*?\n)?[ \t]*\1`*[ \t]*$"
+    r"|(?<!`)(`+)(?!`)(?:(?!\n[ \t]*\n).)+?(?<!`)\2(?!`)"
+    r"|https?://[!-~]+"
+    r"|(?<![\\~])~(?!~)"
+    r"|(?<!\\)\$",
+    re.DOTALL | re.MULTILINE,
+)
 
 
 def _literal_marks(text: str) -> str:
