@@ -237,6 +237,43 @@ class RunEngineTests(unittest.TestCase):
         outcome, _ = self.run_with("claude-sonnet", _done(out=_json(result="Claude 的完整回答內容", session_id="s")))
         self.assertFalse(outcome.signed_out)
 
+    def test_bare_401_and_non_auth_outcomes_do_not_count_as_signed_out(self):
+        for message in ("Error 401: temporary failure", "session 401 timed out", "401 tokens"):
+            with self.subTest(message=message):
+                outcome, _ = self.run_with("claude-sonnet", _done(rc=1, err=message))
+                self.assertFalse(outcome.signed_out)
+        # A real answer mentioning login or 401 is still a normal answer.
+        ok, _ = self.run_with("claude-sonnet", _done(out=_json(result="看到 API Error: 401 請檢查 login 紀錄",
+                                                               session_id="s-1")))
+        self.assertTrue(ok.ok)
+        self.assertFalse(ok.signed_out)
+        # Broken output, timeouts, start failures, and missing CLIs are never signed_out.
+        broken, _ = self.run_with("claude-sonnet", _done(out=_json(result="log", session_id="s-1")))
+        self.assertFalse(broken.ok)
+        self.assertFalse(broken.signed_out)
+        timed_out, _ = self.run_with("codex", side_effect=subprocess.TimeoutExpired(["codex"], 1))
+        self.assertFalse(timed_out.signed_out)
+        cannot_start, _ = self.run_with("claude-sonnet", side_effect=PermissionError("denied"))
+        self.assertFalse(cannot_start.signed_out)
+        with patch.object(ai_ask.shutil, "which", return_value=None):
+            self.assertFalse(ai_ask.run_engine("gemini-neon", "問題").signed_out)
+
+    def test_zero_exit_auth_error_and_follow_up_rejections_are_recognised(self):
+        cases = (
+            ("claude-sonnet", _done(rc=0, out=_json(is_error=True,
+                                                    result="Failed to authenticate: OAuth token revoked")), ""),
+            ("gemini-helium", _done(rc=0, out=_json(status="ERROR", error="Please sign in again")), "c-9"),
+            ("gemini-neon", _done(rc=1, err="Not logged in"), "c-9"),
+            ("codex", _done(rc=1, err="Please log out and sign in again."), "t-1"),
+        )
+        for key, result, session in cases:
+            with self.subTest(key=key, session=session):
+                outcome, _ = self.run_with(key, result, session=session)
+                self.assertFalse(outcome.ok)
+                self.assertTrue(outcome.signed_out)
+                self.assertIn("還沒登入", outcome.text)
+                self.assertNotIn("重新開始", outcome.text)
+
     def test_claude_error_flag_is_not_an_answer(self):
         outcome, _ = self.run_with("claude-sonnet", _done(out=_json(is_error=True, result="Credit balance is too low")))
         self.assertFalse(outcome.ok)
@@ -524,6 +561,23 @@ class OllamaTests(unittest.TestCase):
         self.assertNotIn("可能沒有開啟", outcome.text)
         self.assertIn("請換一個模型再試", outcome.text)
         self.assertIn("model not found", outcome.detail)
+
+    def test_ollama_never_sets_signed_out(self):
+        auth_error = urllib.error.HTTPError(
+            "http://x/api/chat", 401, "Unauthorized", {},
+            io.BytesIO(b"Failed to authenticate: API Error: 401 Please sign in again"),
+        )
+        self.addCleanup(auth_error.close)
+        for side_effect in (auth_error, urllib.error.URLError("refused"), TimeoutError):
+            with self.subTest(error=type(side_effect).__name__), patch.object(
+                ai_ask.urllib.request, "urlopen", side_effect=side_effect
+            ):
+                outcome = ai_ask.run_engine("ollama", "問題", model="m")
+            self.assertFalse(outcome.ok)
+            self.assertFalse(outcome.signed_out)
+        reply = io.BytesIO(json.dumps({"message": {"content": "這是完整的回答"}}).encode())
+        with patch.object(ai_ask.urllib.request, "urlopen", return_value=reply):
+            self.assertFalse(ai_ask.run_engine("ollama", "問題", model="m").signed_out)
 
     def test_model_list_leaves_out_embedding_models(self):
         tags = {"models": [

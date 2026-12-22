@@ -432,6 +432,77 @@ class AppTests(unittest.TestCase):
         self.assertTrue(any("Claude 帳號：已登入" in m.value for m in app.markdown))
         self.assertFalse([b for b in app.button if b.label == "登入 Claude 帳號"])
 
+    @staticmethod
+    def login_expander(app):
+        return next(e for e in app.expander if e.label == "AI 帳號登入")
+
+    def test_rejection_is_isolated_to_one_account_and_expands_login_section(self):
+        patcher = patch.object(ai_ask.shutil, "which", return_value="/usr/bin/x")
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        app = self.open_ai_tab(self.submit(self.ai_app({"claude": True, "codex": True, "agy": True})))
+        self.assertFalse(self.login_expander(app).proto.expanded)
+
+        with patch("app_ui.ai_ask.run_engine", return_value=self.REJECTED):
+            self.send(app)
+        self.assertTrue(self.login_expander(app).proto.expanded)
+        self.assert_offers_sign_in_again(app)
+        shown = " ".join(m.value for m in app.markdown)
+        self.assertIn("ChatGPT 帳號：已登入", shown)
+        self.assertIn("Gemini 帳號：已登入", shown)
+        self.assertFalse([b for b in app.button if b.label in ("登入 ChatGPT 帳號", "登入 Gemini 帳號")])
+
+        # An answer from another account does not clear Claude's rejection.
+        app.selectbox(key="ai_engine").set_value("codex").run()
+        with patch("app_ui.ai_ask.run_engine", return_value=Result(True, "ChatGPT 的回答", session="t-1")):
+            self.send(app)
+        self.assert_offers_sign_in_again(app)
+        self.assertTrue(self.login_expander(app).proto.expanded)
+
+        # An answer from another Claude model clears the rejection for the Claude account.
+        app.selectbox(key="ai_engine").set_value("claude-opus").run()
+        with patch("app_ui.ai_ask.run_engine", return_value=Result(True, "Opus 的回答", session="s-2")):
+            self.send(app)
+        self.assertFalse(self.login_expander(app).proto.expanded)
+        self.assertTrue(any("Claude 帳號：已登入" in m.value for m in app.markdown))
+        self.assertFalse([b for b in app.button if b.label == "登入 Claude 帳號"])
+
+    def test_recheck_after_cli_clears_credentials_falls_back_to_not_signed_in(self):
+        patcher = patch.object(ai_ask.shutil, "which", return_value="/usr/bin/x")
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        app = self.open_ai_tab(self.submit(self.ai_app({"claude": True, "codex": True})))
+        with patch("app_ui.ai_ask.run_engine", return_value=self.REJECTED):
+            self.send(app)
+        self.assert_offers_sign_in_again(app)
+
+        self.ai_status.return_value = {"claude": False, "codex": True}
+        app.button(key="ai_recheck").click().run()
+        self.assertEqual(len(app.exception), 0)
+        shown = " ".join(m.value for m in app.markdown)
+        self.assertIn("Claude 帳號：還沒登入", shown)
+        self.assertNotIn("Claude 帳號：登入已失效", shown)
+        self.assertIn("ChatGPT 帳號：已登入", shown)
+        self.assertTrue([b for b in app.button if b.label == "登入 Claude 帳號"])
+        self.assertFalse(self.login_expander(app).proto.expanded)
+
+    def test_failed_re_sign_in_keeps_rejection_and_clear_resets_it(self):
+        app = self.rejected_app()
+        script = "import sys; print('error', flush=True); sys.exit(1)"
+        with patch.dict(ai_ask.LOGIN_COMMANDS, {"claude": (sys.executable, "-c", script)}):
+            next(b for b in app.button if b.label == "登入 Claude 帳號").click().run()
+        app.session_state["ai_logins"]["claude"].process.wait(timeout=10)
+        app.run()
+        self.assertEqual(len(app.exception), 0)
+        self.assert_offers_sign_in_again(app)
+        self.assertTrue(any("沒有完成" in c.value for c in app.caption))
+
+        next(b for b in app.button if b.label == "清除資料與結果").click().run()
+        self.assertNotIn("ai_rejected", app.session_state)
+        app = self.open_ai_tab(self.submit(app))
+        self.assertTrue(any("Claude 帳號：已登入" in m.value for m in app.markdown))
+        self.assertFalse([b for b in app.button if b.label == "登入 Claude 帳號"])
+
     def test_sending_again_after_a_failure_sends_the_same_typed_question(self):
         app = self.open_ai_tab(self.submit(self.ai_app({"claude": True, "codex": False})))
         app.text_area(key="ai_own_prompt").input("我自己的問題")
