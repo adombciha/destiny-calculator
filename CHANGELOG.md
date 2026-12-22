@@ -23,6 +23,7 @@
 
 ### Fixed
 
+- AI 問答：帳號的登入過期或被撤銷時，「AI 帳號登入」會展開，該帳號改顯示「登入已失效，請重新登入」和登入按鈕。原本只看登入檔在不在，仍顯示「已登入」、沒有按鈕，畫面卻要求使用者去登入。重新登入成功或該帳號再次回答後，恢復「已登入」。
 - AI 問答：回答和問題裡的 `~`、`$` 照原樣顯示。原本同一段有兩個範圍時（例如「32~41歲…42~51歲」），`~` 會消失、中間的字被劃掉，看起來像「3241歲」；兩個金額的 `$` 會被當成數學式。
 - AI 問答：設了 `CLAUDE_CONFIG_DIR` 或 `CODEX_HOME` 時，改從那個資料夾判斷 Claude、ChatGPT 是否已登入。原本只看預設資料夾，登入成功後仍顯示「還沒登入」，預設資料夾留有舊登入檔時則誤顯示已登入。
 - AI 問答：環境設了 Microsoft Foundry、Bedrock Mantle、Claude Platform on AWS、Google Cloud（Anthropic 代管）的切換變數，或 `ANTHROPIC_PROFILE`、`ANTHROPIC_FEDERATION_RULE_ID` 時，不再傳給 Claude，避免改走按量計費的服務。
