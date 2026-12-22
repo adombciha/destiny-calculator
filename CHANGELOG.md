@@ -18,6 +18,7 @@
 - 時區與 `fold` 解析（含 `AmbiguousTimeError`、`NonexistentTimeError`）、支援年份 1900–2099 和 23:00 的輔助函式移到 `calendar_rules.py`。`time_utils.py` 只剩流年範圍的限制，舊的匯入路徑不保留；從 `destiny_calculator` 匯入的名稱不變。八字與紫微的 `_flow_forecast` 改為公開的 `flow_forecast`。新增測試，在節氣時刻和當天 23:00 比對 lunar-python 與紫微的農曆日期。命盤結果、錯誤訊息、規則版本與匯出格式不變（#18 部分）。
 - 系統目錄 `SystemInfo` 新增 `leap_month`（`LeapMonthRule`：規則與來源），紫微、稱骨、宿曜、河洛四個用農曆月的系統各記一條，河洛的來源標「未查證」；頁面「計算規則與資料來源」會顯示。命盤結果不變（#18 部分）。
 - izthon 的農曆換算和五年農曆表修正從 `ziwei.py` 移到 `calendar_rules.py`。稱骨、宿曜、河洛改用同一個 `lunar_date()` 取農曆年月日與閏月，不再各自判讀 lunar-python 以負數表示的閏月。命盤結果、規則版本與匯出格式不變（#18 部分）。
+- 排盤結果由 tuple 改為有欄位的 `Report`（`app_ui/report.py`：出生資料、查詢時間、各系統命盤、錯誤），頁面與 AI 問答改讀欄位；`build_brief()` 改收四個具名參數。畫面、匯出與命盤結果不變（#16 第一部分）。
 
 ### Fixed
 
