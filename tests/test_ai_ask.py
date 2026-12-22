@@ -255,6 +255,28 @@ class ConversationTests(unittest.TestCase):
         self.assertEqual(second.call_args.kwargs["session"], "s-1")
         self.assertEqual([t.question for t in chat.turns], ["事業如何？", "那明年呢？"])
 
+    def test_the_brief_is_built_from_the_report_fields_for_first_and_supplement(self):
+        birth = self.report.birth
+        later = birth.resolve_query_time(self.query.replace(year=2027, tzinfo=None))
+        first_report = Report(birth, self.query, self.report.charts, {"western": "西洋算不出"})
+        from destiny_calculator import calculate_bazi
+        moved = Report(birth, later, {"bazi": calculate_bazi(birth, later.replace(tzinfo=None))},
+                       {"western": "移動後算不出"})
+        chat = Chat(birth, "codex", None)
+        first = self.ask(chat, "事業如何？", report=first_report).call_args.args[1]
+        self.assertIn("西洋算不出", first)
+        self.assertIn("八字", first)
+        second = self.ask(chat, "那時呢？", report=moved).call_args.args[1]
+        self.assertIn("查詢時間 2027-12-19 12:00", second)
+        self.assertIn("移動後算不出", second)
+
+    def test_a_plain_follow_up_builds_no_brief(self):
+        chat = Chat(self.report.birth, "codex", None)
+        self.ask(chat, "事業如何？")
+        with patch("app_ui.ai_ask.build_brief") as build:
+            self.ask(chat, "那明年呢？")
+        build.assert_not_called()
+
     def test_a_new_direction_sends_its_brief_once(self):
         chat = Chat(self.report.birth, "codex", None)
         self.ask(chat, "事業如何？")

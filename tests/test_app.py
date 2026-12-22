@@ -68,6 +68,21 @@ class AppTests(unittest.TestCase):
         with self.assertRaises(dataclasses.FrozenInstanceError):
             report.query = None
 
+    def test_month_navigation_stores_a_new_report_and_reuses_natal_charts(self):
+        app = self.submit(self.new_app())
+        before = app.session_state["report"]
+        query, natal = before.query, before.charts["western"]
+        with patch("destiny_calculator.calculate_western", side_effect=AssertionError("natal recalculated")):
+            app.button(key="bazi_next").click().run()
+        self.assertFalse(app.exception)
+        after = app.session_state["report"]
+        self.assertIsInstance(after, Report)
+        self.assertNotEqual(after.query, query)
+        self.assertEqual(before.query, query)
+        self.assertEqual(after.birth, before.birth)
+        self.assertEqual(after.charts["western"], natal)
+        self.assertNotIn("western", after.errors)
+
     def test_every_catalog_system_has_a_panel(self):
         self.assertEqual({s.name for s in app.SYSTEM_SPECS}, set(SYSTEM_CATALOG))
         self.assertIs(app.TIMING_LEVELS, TIMING_LEVELS)

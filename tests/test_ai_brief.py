@@ -44,6 +44,9 @@ class BuildBriefTests(unittest.TestCase):
                 self.assertEqual(brief["八字"]["四柱"]["日"]["干支"], "丙午")
                 self.assertIn("命宮", brief["紫微斗數"]["十二宮"])
 
+    def test_topic_may_be_left_out(self):
+        self.assertEqual(build_brief(*self.report), build_brief(*self.report, "整體"))
+
     def test_coordinates_never_leave(self):
         text = build_brief(*self.report, "整體")
         self.assertNotIn("25.05", text)
