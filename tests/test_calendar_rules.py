@@ -1,5 +1,8 @@
 import ast
+import os
 import re
+import subprocess
+import sys
 import unittest
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
@@ -322,6 +325,143 @@ class CalendarRulesTests(unittest.TestCase):
                     if actual != expected:
                         mismatches.append((value, expected, actual))
         self.assertEqual(mismatches, [])
+
+    def test_fresh_interpreter_imports_have_no_cycle(self):
+        src_dir = str(Path(calendar_rules.__file__).resolve().parents[1])
+        env = {**os.environ, "PYTHONPATH": src_dir}
+        for module_name in (
+            "destiny_calculator.models",
+            "destiny_calculator.calendar_rules",
+            "destiny_calculator.time_utils",
+        ):
+            with self.subTest(module=module_name):
+                result = subprocess.run(
+                    [sys.executable, "-c", f"import {module_name}"],
+                    env=env,
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                )
+                self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_public_exports_and_removed_private_helpers(self):
+        self.assertIs(destiny_calculator.AmbiguousTimeError, calendar_rules.AmbiguousTimeError)
+        self.assertIs(destiny_calculator.NonexistentTimeError, calendar_rules.NonexistentTimeError)
+        self.assertTrue(callable(bazi.flow_forecast))
+        self.assertTrue(callable(ziwei.flow_forecast))
+        self.assertFalse(hasattr(bazi, "_flow_forecast"))
+        self.assertFalse(hasattr(ziwei, "_flow_forecast"))
+        self.assertFalse(hasattr(ziwei, "_midnight"))
+        for name in ("DEFAULT_FLOW_YEARS", "MAX_FLOW_YEARS", "validate_flow_years"):
+            self.assertTrue(hasattr(time_utils, name))
+
+    def test_supported_year_error_message_is_unchanged(self):
+        expected = "Local date must be between 1900-01-01 and 2099-12-31."
+        for value in (datetime(1899, 12, 31, 23, 59), datetime(2100, 1, 1, 0, 0)):
+            with self.subTest(value=value):
+                with self.assertRaises(ValueError) as caught:
+                    calendar_rules.resolve_local_time(value, "UTC")
+                self.assertEqual(str(caught.exception), expected)
+
+    def test_roll_late_zi_leap_day_and_minute_preservation(self):
+        cases = (
+            (datetime(2024, 2, 28, 23, 0), datetime(2024, 2, 29, 0, 0)),
+            (datetime(2024, 2, 29, 23, 30), datetime(2024, 3, 1, 0, 30)),
+            (datetime(2023, 2, 28, 23, 45), datetime(2023, 3, 1, 0, 45)),
+            (datetime(2023, 6, 15, 22, 59), datetime(2023, 6, 15, 22, 59)),
+        )
+        for local, expected in cases:
+            with self.subTest(local=local):
+                self.assertEqual(calendar_rules.roll_late_zi(local), expected)
+
+    def test_late_zi_2300_applies_only_to_chenggu_and_ziwei(self):
+        # 2023-01-21 is 壬寅年臘月三十; 2023-01-22 is 癸卯年正月初一.
+        before = BirthData(datetime(2023, 1, 21, 22, 30), TAIPEI, "male")
+        late = BirthData(datetime(2023, 1, 21, 23, 30), TAIPEI, "male")
+        next_day = BirthData(datetime(2023, 1, 22, 0, 30), TAIPEI, "male")
+
+        # Chenggu rolls 23:00 to the next lunar day (and new year).
+        chenggu_late = calculate_chenggu(late)
+        self.assertEqual(
+            (chenggu_late.year_gan_zhi, chenggu_late.lunar_month, chenggu_late.lunar_day, chenggu_late.hour_branch),
+            ("癸卯", 1, 1, "子"),
+        )
+
+        # Xiuyao and Heluo stay on the civil day (00:00 boundary).
+        xiuyao_before = calculate_xiuyao(before)
+        xiuyao_late = calculate_xiuyao(late)
+        self.assertEqual(
+            (xiuyao_late.lunar_month, xiuyao_late.lunar_day, xiuyao_late.mansion),
+            (xiuyao_before.lunar_month, xiuyao_before.lunar_day, xiuyao_before.mansion),
+        )
+        self.assertEqual((xiuyao_late.lunar_month, xiuyao_late.lunar_day), (12, 30))
+
+        heluo_before = calculate_heluo(before)
+        heluo_late = calculate_heluo(late)
+        first_year_before = next(p.year_gan_zhi for p in heluo_before.periods if p.level == 2)
+        first_year_late = next(p.year_gan_zhi for p in heluo_late.periods if p.level == 2)
+        self.assertEqual(first_year_late, first_year_before)
+        self.assertEqual(first_year_late, "壬寅")
+
+        # BaZi day pillar stays on the civil day (sect 2), while hour pillar uses 子.
+        bazi_before = calculate_bazi(before, before.local_datetime)
+        bazi_late = calculate_bazi(late, late.local_datetime)
+        bazi_next = calculate_bazi(next_day, next_day.local_datetime)
+        self.assertEqual(bazi_late.day.gan_zhi, bazi_before.day.gan_zhi)
+        self.assertNotEqual(bazi_late.day.gan_zhi, bazi_next.day.gan_zhi)
+        self.assertEqual(bazi_late.hour.gan_zhi, bazi_next.hour.gan_zhi)
+
+    def test_local_midnight_handles_havana_skipped_and_repeated_midnights(self):
+        havana = ZoneInfo("America/Havana")
+        skipped = calendar_rules.local_midnight(date(2024, 3, 10), havana)
+        self.assertEqual(skipped.isoformat(), "2024-03-10T01:00:00-04:00")
+
+        repeated = calendar_rules.local_midnight(date(2024, 11, 3), havana)
+        self.assertEqual(repeated.isoformat(), "2024-11-03T00:00:00-04:00")
+        self.assertEqual(repeated.fold, 0)
+
+    def test_heluo_and_ziwei_periods_round_trip_in_skipped_midnight_zones(self):
+        places = (
+            BirthPlace("São Paulo", -23.55, -46.63, "America/Sao_Paulo"),
+            BirthPlace("Havana", 23.11, -82.37, "America/Havana"),
+        )
+        for place in places:
+            with self.subTest(timezone=place.timezone):
+                birth = BirthData(datetime(2000, 8, 16, 12, 0), place, "female")
+                zone = ZoneInfo(place.timezone)
+                heluo_chart = calculate_heluo(birth)
+                for period in heluo_chart.periods:
+                    for boundary in (period.starts_at, period.ends_at):
+                        round_trip = boundary.astimezone(UTC).astimezone(zone)
+                        self.assertEqual(round_trip.replace(tzinfo=None), boundary.replace(tzinfo=None))
+
+                ziwei_chart = ziwei.calculate_ziwei(birth, datetime(2024, 3, 10, 12, 0))
+                forecast = ziwei.flow_forecast(ziwei_chart, (0, 2))
+                for period in (*forecast["years"], *forecast["months"]):
+                    for boundary in (period.starts_at, period.ends_at):
+                        round_trip = boundary.astimezone(UTC).astimezone(zone)
+                        self.assertEqual(round_trip.replace(tzinfo=None), boundary.replace(tzinfo=None))
+
+    def test_public_flow_forecast_clamps_at_last_year_boundary(self):
+        birth = BirthData(datetime(2098, 6, 15, 12, 0), TAIPEI, "female")
+        query = datetime(2099, 6, 15, 12, 0)
+
+        bazi_chart = calculate_bazi(birth, query)
+        bazi_fc = bazi.flow_forecast(bazi_chart, (0, 5))
+        self.assertEqual(bazi_fc["ends_at"], datetime(calendar_rules.LAST_YEAR + 1, 1, 1, tzinfo=ZoneInfo("Asia/Taipei")))
+        self.assertTrue(all(p.starts_at.year <= calendar_rules.LAST_YEAR for p in bazi_chart.luck_periods))
+
+        ziwei_chart = ziwei.calculate_ziwei(birth, query)
+        ziwei_fc = ziwei.flow_forecast(ziwei_chart, (0, 5))
+        self.assertEqual(
+            ziwei_fc["ends_at"],
+            calendar_rules.local_midnight(date(calendar_rules.LAST_YEAR + 1, 1, 1), ZoneInfo("Asia/Taipei")),
+        )
+
+        with self.assertRaises(ValueError):
+            bazi.flow_forecast(bazi_chart, (-1, 1))
+        with self.assertRaises(ValueError):
+            ziwei.flow_forecast(ziwei_chart, (-1, 1))
 
 
 if __name__ == "__main__":
