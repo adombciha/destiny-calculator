@@ -6,11 +6,11 @@ from datetime import date, datetime, tzinfo
 from typing import Literal
 
 from lunar_python import Lunar
-from lunar_python.util import LunarUtil
 
 from .bazi import Pillar, pillar
 from .calendar_rules import (
-    CALENDAR_TIMEZONE, calendar_datetime, local_midnight, natal_gan_zhi, solar,
+    CALENDAR_TIMEZONE, calendar_datetime, local_midnight, lunar_date, lunar_year_gan_zhi,
+    natal_gan_zhi, solar,
 )
 from .models import BirthData
 from .timing import TimingPeriod
@@ -182,7 +182,7 @@ def _periods(
             for annual_bits, annual_line in _annual_lines(bits, line, year):
                 end = _new_year(year + 1, birth_at.tzinfo)
                 hexagram = _hexagram(annual_bits, annual_line)
-                year_name = LunarUtil.JIA_ZI[(year - 1984) % 60]
+                year_name = lunar_year_gan_zhi(year)
                 age = year - birth_year + 1
                 label = f"{year_name} {hexagram.name}{hexagram.line_name}（虛歲 {age}）"
                 annual.append(HeluoPeriod(
@@ -214,8 +214,8 @@ def calculate_heluo(birth: BirthData) -> HeluoChart:
     year_gz, month_gz, day_gz, hour_gz = natal_gan_zhi(birth)
     pillars = tuple(pillar(gz, day_gz[0]) for gz in (year_gz, month_gz, day_gz, hour_gz))
     heaven, earth = _heaven_earth(pillars)
-    lunar = solar(birth.resolved_datetime).getLunar()
-    birth_year = lunar.getYear()
+    lunar = lunar_date(birth.resolved_datetime.date())
+    birth_year = lunar.year
     male = birth.gender == "male"
     heaven_above = (pillars[0].gan_zhi[0] in "甲丙戊庚壬") == male
     # The upper yuan begins in 1864 and the three yuan each run for 60 lunar years.
@@ -228,7 +228,7 @@ def calculate_heluo(birth: BirthData) -> HeluoChart:
     bits = (upper << 3) | lower
     hour_branch = "子丑寅卯辰巳午未申酉戌亥".index(pillars[3].gan_zhi[1])
     earlier = bits, _yuan_tang(bits, hour_branch, birth)
-    later = _later_heaven(*earlier, abs(lunar.getMonth()))
+    later = _later_heaven(*earlier, lunar.month)
     return HeluoChart(
         birth=birth,
         four_pillars=pillars,

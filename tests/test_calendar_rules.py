@@ -319,12 +319,79 @@ class CalendarRulesTests(unittest.TestCase):
                     continue
                 for value in (instant, instant.replace(hour=23, minute=0, second=0)):
                     lunar = solar(value).getLunar()
-                    other = ziwei.solar_to_lunar(value.date())
+                    other = calendar_rules.solar_to_lunar(value.date())
                     expected = (lunar.getYear(), abs(lunar.getMonth()), lunar.getDay(), lunar.getMonth() < 0)
                     actual = (other.lunar_year, other.lunar_month, other.lunar_day, other.is_leap)
                     if actual != expected:
                         mismatches.append((value, expected, actual))
         self.assertEqual(mismatches, [])
+
+    def test_only_calendar_rules_imports_izthon_lunar_lite(self):
+        importers = set()
+        for path in Path(calendar_rules.__file__).resolve().parent.glob("*.py"):
+            for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"), filename=str(path))):
+                if isinstance(node, ast.Import):
+                    modules = [alias.name for alias in node.names]
+                elif isinstance(node, ast.ImportFrom):
+                    modules = [node.module or ""]
+                else:
+                    continue
+                if any(f"{name}.".startswith("izthon.lunar_lite.") for name in modules):
+                    importers.add(path.name)
+        self.assertEqual(importers, {"calendar_rules.py"})
+
+    def test_calendar_rules_alone_fixes_the_izthon_lunar_table(self):
+        # Loaded by path: a package import runs __init__, which loads ziwei and hides the problem.
+        script = """
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location("alone", sys.argv[1])
+spec.loader.exec_module(importlib.util.module_from_spec(spec))
+assert "destiny_calculator" not in sys.modules
+from izthon.lunar_lite import constants, convertor
+words = {1933: 0x16A95, 1954: 0xA5B0, 1956: 0x52B0, 2033: 0x4AFB, 2060: 0x92E0}
+for table in (convertor.LUNAR_INFO, constants.LUNAR_INFO):
+    assert {year: table[year - 1900] for year in words} == words
+"""
+        result = subprocess.run(
+            [sys.executable, "-c", script, calendar_rules.__file__],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_lunar_date_reports_year_month_day_and_leap_flag(self):
+        for day, expected in (
+            (date(1900, 1, 1), (1899, 12, 1, False)),
+            (date(2023, 1, 21), (2022, 12, 30, False)),
+            (date(2023, 1, 22), (2023, 1, 1, False)),
+            (date(2023, 4, 1), (2023, 2, 11, True)),
+            (date(2033, 12, 22), (2033, 11, 1, True)),
+            (date(2100, 1, 1), (2099, 11, 21, False)),
+        ):
+            with self.subTest(day):
+                self.assertEqual(calendar_rules.lunar_date(day), expected)
+
+    def test_lunar_year_gan_zhi_matches_lunar_python(self):
+        for year in range(1900, 2100):
+            with self.subTest(year):
+                self.assertEqual(
+                    calendar_rules.lunar_year_gan_zhi(year),
+                    Solar.fromYmd(year, 7, 1).getLunar().getYearInGanZhi(),
+                )
+        self.assertEqual(calendar_rules.lunar_year_gan_zhi(1899), "己亥")
+        self.assertEqual(calendar_rules.lunar_year_gan_zhi(1984), "甲子")
+
+    def test_lunar_month_systems_do_not_decode_leap_months_themselves(self):
+        for module in (chenggu, xiuyao, heluo):
+            tree = ast.parse(Path(module.__file__).read_text(encoding="utf-8"))
+            if module is heluo:  # _new_year reads the month of a Solar date
+                tree.body = [n for n in tree.body if getattr(n, "name", None) != "_new_year"]
+            with self.subTest(module.__name__):
+                self.assertEqual(
+                    [n.lineno for n in ast.walk(tree) if isinstance(n, ast.Attribute) and n.attr == "getMonth"],
+                    [],
+                )
 
     def test_fresh_interpreter_imports_have_no_cycle(self):
         src_dir = str(Path(calendar_rules.__file__).resolve().parents[1])
