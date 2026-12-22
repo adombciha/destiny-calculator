@@ -530,6 +530,139 @@ for table in (convertor.LUNAR_INFO, constants.LUNAR_INFO):
         with self.assertRaises(ValueError):
             ziwei.flow_forecast(ziwei_chart, (-1, 1))
 
+    def test_lunar_day_namedtuple_contract_and_boolean_leap_flag(self):
+        cases = (
+            (date(2023, 1, 22), 2023, 1, 1, False),
+            (date(2023, 4, 1), 2023, 2, 11, True),
+            (date(2033, 12, 22), 2033, 11, 1, True),
+        )
+        for day, year, month, lunar_day, is_leap in cases:
+            with self.subTest(day=day):
+                got = calendar_rules.lunar_date(day)
+                self.assertIsInstance(got, calendar_rules.LunarDay)
+                self.assertEqual((got.year, got.month, got.day, got.is_leap), (year, month, lunar_day, is_leap))
+                self.assertIs(type(got.is_leap), bool)
+                self.assertTrue(1 <= got.month <= 12)
+
+    def test_standalone_calendar_rules_converts_corrected_years_without_ziwei(self):
+        script = """
+import importlib.util, sys
+from datetime import date
+spec = importlib.util.spec_from_file_location("alone", sys.argv[1])
+mod = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mod)
+assert "destiny_calculator" not in sys.modules
+assert "destiny_calculator.ziwei" not in sys.modules
+cases = (
+    (date(1933, 7, 22), (1933, 5, 30, True)),
+    (date(1954, 11, 25), (1954, 11, 1, False)),
+    (date(1956, 12, 2), (1956, 11, 1, False)),
+    (date(2033, 8, 25), (2033, 8, 1, False)),
+    (date(2033, 12, 22), (2033, 11, 1, True)),
+    (date(2060, 4, 30), (2060, 4, 1, False)),
+)
+for day, expected in cases:
+    assert mod.lunar_date(day) == expected
+    iz = mod.solar_to_lunar(day)
+    assert (iz.lunar_year, iz.lunar_month, iz.lunar_day, iz.is_leap) == expected
+    back = mod.lunar_to_solar(f"{expected[0]}-{expected[1]}-{expected[2]}", expected[3])
+    assert date(back.solar_year, back.solar_month, back.solar_day) == day
+"""
+        result = subprocess.run(
+            [sys.executable, "-c", script, calendar_rules.__file__],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_moved_izthon_helpers_and_unused_imports_removed(self):
+        for removed in ("_fixed_lunar_info", "_LUNAR_INFO_FIXES", "_izthon_constants", "_izthon_convertor"):
+            with self.subTest(ziwei_removed=removed):
+                self.assertFalse(hasattr(ziwei, removed))
+        self.assertIs(ziwei.LunarDate, calendar_rules.LunarDate)
+        self.assertIs(ziwei.solar_to_lunar, calendar_rules.solar_to_lunar)
+        self.assertIs(ziwei.lunar_to_solar, calendar_rules.lunar_to_solar)
+        self.assertFalse(hasattr(heluo, "LunarUtil"))
+        self.assertFalse(hasattr(chenggu, "solar"))
+        self.assertFalse(hasattr(xiuyao, "solar"))
+
+    def test_pre_1900_01_31_and_2099_12_31_2330_boundaries_across_lunar_systems(self):
+        # 1900-01-01 is before izthon's 1900-01-31 floor; lunar-python must still serve all three systems.
+        jan1 = BirthData(datetime(1900, 1, 1, 0, 30), TAIPEI, "male")
+        cg_jan1 = calculate_chenggu(jan1)
+        xy_jan1 = calculate_xiuyao(jan1)
+        hl_jan1 = calculate_heluo(jan1)
+        self.assertEqual(
+            (cg_jan1.year_gan_zhi, cg_jan1.lunar_month, cg_jan1.lunar_day, cg_jan1.leap_month, cg_jan1.hour_branch),
+            ("己亥", 12, 1, False, "子"),
+        )
+        self.assertEqual((xy_jan1.lunar_month, xy_jan1.lunar_day, xy_jan1.leap_month), (12, 1, False))
+        first_hl_jan1 = next(p for p in hl_jan1.periods if p.level == 2)
+        self.assertEqual(first_hl_jan1.year_gan_zhi, "己亥")
+        self.assertEqual(first_hl_jan1.ends_at.date(), date(1900, 1, 31))
+
+        # 1900-01-30 23:30 is 己亥年臘月三十晚子時: chenggu rolls to 庚子年正月初一, xiuyao/heluo do not.
+        jan30_late = BirthData(datetime(1900, 1, 30, 23, 30), TAIPEI, "female")
+        cg_jan30 = calculate_chenggu(jan30_late)
+        xy_jan30 = calculate_xiuyao(jan30_late)
+        hl_jan30 = calculate_heluo(jan30_late)
+        self.assertEqual(
+            (cg_jan30.year_gan_zhi, cg_jan30.lunar_month, cg_jan30.lunar_day, cg_jan30.leap_month, cg_jan30.hour_branch),
+            ("庚子", 1, 1, False, "子"),
+        )
+        self.assertEqual((xy_jan30.lunar_month, xy_jan30.lunar_day, xy_jan30.leap_month), (12, 30, False))
+        self.assertEqual(next(p.year_gan_zhi for p in hl_jan30.periods if p.level == 2), "己亥")
+
+        # 2099-12-31 23:30 rolls to 2100-01-01 in chenggu only; xiuyao and heluo stay on 2099-12-31.
+        end_late = BirthData(datetime(2099, 12, 31, 23, 30), TAIPEI, "male")
+        cg_end = calculate_chenggu(end_late)
+        xy_end = calculate_xiuyao(end_late)
+        hl_end = calculate_heluo(end_late)
+        self.assertEqual(
+            (cg_end.year_gan_zhi, cg_end.lunar_month, cg_end.lunar_day, cg_end.leap_month, cg_end.hour_branch),
+            ("己未", 11, 21, False, "子"),
+        )
+        self.assertEqual((xy_end.lunar_month, xy_end.lunar_day, xy_end.leap_month), (11, 20, False))
+        annual_end = [p for p in hl_end.periods if p.level == 2]
+        self.assertEqual(annual_end[0].year_gan_zhi, "己未")
+        self.assertEqual(
+            annual_end[-1].year_gan_zhi,
+            calendar_rules.lunar_year_gan_zhi(2099 + len(annual_end) - 1),
+        )
+
+    def test_leap_month_day_15_late_zi_and_leap_twelfth_wrap_in_chenggu(self):
+        # 2034-01-05 is 2033 閏冬月十五; 23:30 rolls to day 16 and weighs as month 12 in chenggu only.
+        noon = BirthData(datetime(2034, 1, 5, 12, 0), TAIPEI, "female")
+        late = BirthData(datetime(2034, 1, 5, 23, 30), TAIPEI, "female")
+
+        cg_noon = calculate_chenggu(noon)
+        cg_late = calculate_chenggu(late)
+        xy_late = calculate_xiuyao(late)
+        self.assertEqual((cg_noon.lunar_month, cg_noon.lunar_day, cg_noon.leap_month, cg_noon.weighted_month), (11, 15, True, 11))
+        self.assertEqual((cg_late.lunar_month, cg_late.lunar_day, cg_late.leap_month, cg_late.weighted_month), (11, 16, True, 12))
+        self.assertEqual((xy_late.lunar_month, xy_late.lunar_day, xy_late.leap_month), (11, 15, True))
+
+        # Leap 12th month wraps to weighted_month 1 after the 15th.
+        for day, expected_weighted in ((15, 12), (16, 1)):
+            with self.subTest(day=day):
+                with mock.patch(
+                    "destiny_calculator.chenggu.lunar_date",
+                    return_value=calendar_rules.LunarDay(2023, 12, day, True),
+                ):
+                    chart = calculate_chenggu(noon)
+                self.assertEqual((chart.lunar_month, chart.leap_month, chart.weighted_month), (12, True, expected_weighted))
+
+    def test_lunar_year_gan_zhi_cycles_beyond_2099(self):
+        self.assertEqual(calendar_rules.lunar_year_gan_zhi(2100), "庚申")
+        self.assertEqual(calendar_rules.lunar_year_gan_zhi(2104), "甲子")
+        for year in range(1899, 2141):
+            with self.subTest(year=year):
+                self.assertEqual(
+                    calendar_rules.lunar_year_gan_zhi(year),
+                    calendar_rules.lunar_year_gan_zhi(year + 60),
+                )
+
 
 if __name__ == "__main__":
     unittest.main()
