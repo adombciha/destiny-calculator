@@ -418,6 +418,33 @@ class AppTests(unittest.TestCase):
             with self.subTest(text=text):
                 self.assertEqual(ai_ask._literal_marks(text), expected)
 
+    def test_follow_ups_and_failed_turns_escape_only_what_is_shown(self):
+        app = self.open_ai_tab(self.submit(self.ai_app({"claude": False, "codex": False}, models=("m",))))
+        question, answer = "30~40歲和50~60歲哪段好？", "$$32~41$$"
+        app.text_area(key="ai_own_prompt").input(question)
+        with patch("app_ui.ai_ask.run_engine", return_value=Result(True, answer)):
+            self.send(app)
+        self.assertIn(r"\$\$32\~41\$\$", [m.value for m in app.markdown])
+        app.text_area(key="ai_own_prompt").input("花 $1 還是 $2？")
+        with patch("app_ui.ai_ask.run_engine", return_value=Result(False, "沒有回答 1~2")) as run:
+            self.send(app)
+        (sent_question, sent_answer), = run.call_args.kwargs["history"]
+        self.assertIn(question, sent_question)
+        self.assertEqual(sent_answer, answer)
+        self.assertIn(r"花 \$1 還是 \$2？", [m.value for m in app.markdown])
+        self.assertIn("沒有回答 1~2", [e.value for e in app.error])
+
+    def test_unmatched_backtick_does_not_stop_later_marks_from_being_escaped(self):
+        # A code span cannot cross a blank line, so a stray backtick must not pair with a later one.
+        cases = (
+            ("少一個 ` 符號，32~41歲，$5", "少一個 ` 符號，32\\~41歲，\\$5"),
+            ("少一個 ` 符號\n\n32~41歲，42~51歲\n\n用 `x` 表示",
+             "少一個 ` 符號\n\n32\\~41歲，42\\~51歲\n\n用 `x` 表示"),
+        )
+        for text, expected in cases:
+            with self.subTest(text=text):
+                self.assertEqual(ai_ask._literal_marks(text), expected)
+
     def test_invalid_submission_removes_stale_report(self):
         app = self.submit(self.new_app())
         app.checkbox(key="use_now").uncheck().run()
