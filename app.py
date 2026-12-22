@@ -12,6 +12,7 @@ import streamlit as st
 from app_ui import ai_ask, birthday, classic
 from app_ui.classic import RenderContext, timing_label, timing_panel, timing_stamp
 from app_ui.classic import format_time as _format
+from app_ui.report import Report
 from app_ui.theme import (
     ACCENT_CINNABAR,
     FOLIO_COLORS,
@@ -145,13 +146,13 @@ def _set_query(birth, query=None, *, ziwei_mode=None):
         resolved = birth.resolve_query_time() if query is None else query
         previous = st.session_state.get("report")
         charts, errors = calculate_results(
-            birth, resolved, natal_charts=previous[2] if previous and previous[0] == birth else None
+            birth, resolved, natal_charts=previous.charts if previous and previous.birth == birth else None
         )
         if ziwei_mode is not None and "ziwei" not in charts:
             raise ValueError(errors["ziwei"])
         if not charts and errors:
             raise ValueError("；".join(f"{SYSTEMS[name]}：{error}" for name, error in errors.items()))
-        st.session_state["report"] = (birth, resolved, charts, errors)
+        st.session_state["report"] = Report(birth, resolved, charts, errors)
         st.session_state["query_date"] = resolved.date()
         st.session_state["query_time"] = resolved.timetz().replace(tzinfo=None)
         st.session_state["query_fold"] = "第二次" if resolved.fold else "第一次"
@@ -334,7 +335,7 @@ def _submit_birth():
             local = datetime.combine(state.query_date, state.query_time)
             query = birth.resolve_query_time(local, fold=FOLDS[state.query_fold])
         charts, errors = calculate_results(birth, query)
-        state["report"] = (birth, query, charts, errors)
+        state["report"] = Report(birth, query, charts, errors)
         state["ai_topic_choice"] = state.ai_topic if state.ai_topic in TOPICS else DEFAULT_TOPIC
         _reset_ziwei_browse(charts.get("ziwei"))
         state.pop("navigation_error", None)
@@ -546,7 +547,9 @@ def main():
             render_landing_reference()
         return
 
-    birth, query, charts, errors = st.session_state["report"]
+    report = st.session_state["report"]
+    birth, query = report.birth, report.query
+    charts, errors = report.charts, report.errors
     gender_label = "男" if birth.gender == "male" else "女"
     flow_years = DEFAULT_FLOW_YEARS
     timing, timing_error = None, None
@@ -667,7 +670,7 @@ def main():
         )
         _timeline(birth, query, flow_years, periods + timing.periods if timing else periods)
     with tabs[-1]:
-        ai_ask.render(st.session_state["report"], opened=tabs[-1].open)
+        ai_ask.render(report, opened=tabs[-1].open)
 
 
 if __name__ == "__main__":

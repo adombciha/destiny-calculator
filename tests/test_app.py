@@ -1,3 +1,4 @@
+import dataclasses
 import importlib.util
 import json
 import sys
@@ -33,6 +34,7 @@ if HAS_UI:
     from app_ui import ai_ask
     from app_ui.ai_engines import Result
     from app_ui.classic import bazi_relation_sections, format_bazi_relation
+    from app_ui.report import Report
 
 
 @unittest.skipUnless(HAS_UI, "Install the ui extra to run interface tests.")
@@ -51,6 +53,35 @@ class AppTests(unittest.TestCase):
 
     def submit(self, app):
         return app.button(key="submit_birth").click().run()
+
+    def test_report_has_named_fields_and_survives_a_rerun(self):
+        app = self.submit(self.new_app())
+        report = app.session_state["report"]
+        self.assertIsInstance(report, Report)
+        self.assertEqual(report.birth.place.name, "臺北")
+        self.assertEqual(report.charts["ziwei"].query_datetime, report.query)
+        self.assertNotIn("bazi", report.errors)
+        self.assertNotIn("ziwei", report.errors)
+        app.run()
+        self.assertEqual(app.session_state["report"], report)
+        self.assertIsInstance(app.session_state["report"], Report)
+        with self.assertRaises(dataclasses.FrozenInstanceError):
+            report.query = None
+
+    def test_month_navigation_stores_a_new_report_and_reuses_natal_charts(self):
+        app = self.submit(self.new_app())
+        before = app.session_state["report"]
+        query, natal = before.query, before.charts["western"]
+        with patch("destiny_calculator.calculate_western", side_effect=AssertionError("natal recalculated")):
+            app.button(key="bazi_next").click().run()
+        self.assertFalse(app.exception)
+        after = app.session_state["report"]
+        self.assertIsInstance(after, Report)
+        self.assertNotEqual(after.query, query)
+        self.assertEqual(before.query, query)
+        self.assertEqual(after.birth, before.birth)
+        self.assertEqual(after.charts["western"], natal)
+        self.assertNotIn("western", after.errors)
 
     def test_every_catalog_system_has_a_panel(self):
         self.assertEqual({s.name for s in app.SYSTEM_SPECS}, set(SYSTEM_CATALOG))
@@ -119,15 +150,15 @@ class AppTests(unittest.TestCase):
     def test_public_example_layers_navigation_and_clear(self):
         app = self.submit(self.new_app())
         self.assertEqual(len(app.exception), 0)
-        self.assertTrue({"bazi", "ziwei"}.issubset(app.session_state["report"][2]))
+        self.assertTrue({"bazi", "ziwei"}.issubset(app.session_state["report"].charts))
         app.radio(key="ziwei_mode").set_value("本命").run()
         app.checkbox(key="show_decadal").check().run()
         self.assertEqual(len(app.exception), 0)
-        chart = app.session_state["report"][2]["bazi"]
+        chart = app.session_state["report"].charts["bazi"]
         expected = chart.flow_month.ends_at
         app.button(key="bazi_next").click().run()
         self.assertEqual(len(app.exception), 0)
-        self.assertEqual(app.session_state["report"][1].astimezone(UTC), expected.astimezone(UTC))
+        self.assertEqual(app.session_state["report"].query.astimezone(UTC), expected.astimezone(UTC))
         self.assertEqual(app.session_state["query_time"].second, expected.second)
         next(b for b in app.button if b.label == "清除資料與結果").click().run()
         self.assertNotIn("report", app.session_state)
@@ -372,9 +403,9 @@ class AppTests(unittest.TestCase):
         app = self.new_app()
         app.date_input(key="birth_date").set_value(date(1900, 1, 1))
         self.submit(app)
-        self.assertIn("bazi", app.session_state["report"][2])
-        self.assertNotIn("ziwei", app.session_state["report"][2])
-        self.assertIn("ziwei", app.session_state["report"][3])
+        self.assertIn("bazi", app.session_state["report"].charts)
+        self.assertNotIn("ziwei", app.session_state["report"].charts)
+        self.assertIn("ziwei", app.session_state["report"].errors)
         self.assertTrue(app.warning)
         self.assertFalse(app.exception)
         self.assertEqual(app.number_input(key="ziwei_years_before").value, 0)
@@ -386,23 +417,23 @@ class AppTests(unittest.TestCase):
         app.date_input(key="query_date").set_value(date(2023, 3, 25))
         app.time_input(key="query_time").set_value(time(12, 34, 56))
         self.submit(app)
-        original = app.session_state["report"][1]
+        original = app.session_state["report"].query
         app.session_state["ziwei_browse_open"] = True
         app.run()
         self.assertEqual(app.number_input(key="ziwei_browse_year").value, 2023)
 
         app.radio(key="ziwei_browse_period").set_value("閏二月（後半）").run()
-        self.assertEqual(app.session_state["report"][1], original)
+        self.assertEqual(app.session_state["report"].query, original)
         app.button(key="ziwei_browse_view").click().run()
-        _, query, charts, _ = app.session_state["report"]
-        self.assertEqual(query.isoformat(), "2023-04-06T00:00:00+08:00")
-        self.assertEqual(charts["ziwei"].query_datetime, charts["bazi"].query_datetime)
+        report = app.session_state["report"]
+        self.assertEqual(report.query.isoformat(), "2023-04-06T00:00:00+08:00")
+        self.assertEqual(report.charts["ziwei"].query_datetime, report.charts["bazi"].query_datetime)
         self.assertEqual(app.radio(key="ziwei_mode").value, "流月")
         self.assertEqual(app.session_state["ziwei_browse_anchor"].query_datetime, original)
 
         app.radio(key="ziwei_browse_period").set_value("閏二月（前半）")
         app.button(key="ziwei_browse_view").click().run()
-        self.assertEqual(app.session_state["report"][1], original)
+        self.assertEqual(app.session_state["report"].query, original)
         app.number_input(key="ziwei_browse_year").set_value(2024).run()
         self.assertEqual(app.radio(key="ziwei_browse_period").value, "流年")
         self.assertFalse(app.exception)
@@ -423,9 +454,10 @@ class AppTests(unittest.TestCase):
         self.assertTrue(any(w.value.startswith("部分命盤無法計算：") and "紫微斗數" in w.value for w in app.warning))
         ziwei_tab = next(t for t in app.tabs if t.label == "紫微斗數")
         self.assertTrue(any("Ziwei unavailable" in w.value for w in ziwei_tab.warning))
-        _, query, charts, errors = app.session_state["report"]
+        state_report = app.session_state["report"]
         report = json.loads(export_report_json(
-            tuple(charts.values()), errors=errors, query_datetime=query, timing_years=(0, 5),
+            tuple(state_report.charts.values()), errors=state_report.errors,
+            query_datetime=state_report.query, timing_years=(0, 5),
         ))
         self.assertEqual(report["results"]["ziwei"]["status"], "error")
 
@@ -445,7 +477,7 @@ class AppTests(unittest.TestCase):
 
         with patch("destiny_calculator.western_timing.calculate_western_timing", side_effect=ValueError("no sun")):
             partial_app = self.submit(self.new_app())
-        self.assertEqual(partial_app.session_state["report"][3], {})
+        self.assertEqual(partial_app.session_state["report"].errors, {})
         partial_sidebar = "".join(block.value for block in partial_app.sidebar.html)
         self.assertIn("部分可用", partial_sidebar)
         self.assertNotIn("已定盤", partial_sidebar)
@@ -516,7 +548,7 @@ class AppTests(unittest.TestCase):
         birth = BirthData(datetime(2000, 8, 16, 4), get_city("臺北"), "female")
         query = birth.resolve_query_time(datetime(2026, 10, 28, 12))
         app = self.new_app()
-        app.session_state["report"] = (birth, query, {}, {"ziwei": "Ziwei down", "bazi": ""})
+        app.session_state["report"] = Report(birth, query, {}, {"ziwei": "Ziwei down", "bazi": ""})
         app.run()
         self.assertTrue(any("目前沒有可用的命盤" in e.value for e in app.error))
         self.assertFalse(any(w.value.startswith("部分命盤無法計算") for w in app.warning))
@@ -559,7 +591,7 @@ class AppTests(unittest.TestCase):
         self.assertFalse(app.exception)
         self.assertFalse(app.error)
         self.assertEqual(
-            app.session_state["report"][0].utc_datetime, datetime(2024, 11, 3, 6, 30, tzinfo=UTC)
+            app.session_state["report"].birth.utc_datetime, datetime(2024, 11, 3, 6, 30, tzinfo=UTC)
         )
 
     def test_month_navigation_respects_solar_seconds_leap_segments_and_birth(self):
@@ -613,22 +645,22 @@ class AppTests(unittest.TestCase):
     def test_six_charts_and_western_natal_stays_fixed_on_month_navigation(self):
         app = self.submit(self.new_app())
         self.assertEqual(
-            set(app.session_state["report"][2]),
+            set(app.session_state["report"].charts),
             {"bazi", "ziwei", "western", "jyotish", "qizheng", "heluo", *BIRTHDAY},
         )
-        natal = app.session_state["report"][2]["western"]
+        natal = app.session_state["report"].charts["western"]
         self.assertTrue(next(t for t in app.tabs if t.label == "運限時間軸").get("vega_lite_chart"))
         for label in ("西洋占星", "印度占星", "七政四餘", "河洛理數", *BIRTHDAY.values()):
             self.assertTrue(next(tab for tab in app.tabs if tab.label == label).get("download_button"))
         app.button(key="bazi_next").click().run()
-        self.assertEqual(app.session_state["report"][2]["western"], natal)
+        self.assertEqual(app.session_state["report"].charts["western"], natal)
         self.assertFalse(app.exception)
-        query = app.session_state["report"][1]
+        query = app.session_state["report"].query
         picked = date(query.year - 1, 4, 15)
         app.date_input(key=f"timing_day_{query.date().isoformat()}").set_value(picked)
         next(b for b in app.button if b.label == "查看當日運限").click().run()
-        self.assertEqual(app.session_state["report"][1].date(), picked)
-        self.assertEqual(app.session_state["report"][2]["western"], natal)
+        self.assertEqual(app.session_state["report"].query.date(), picked)
+        self.assertEqual(app.session_state["report"].charts["western"], natal)
         self.assertFalse(app.exception)
 
     def test_missing_western_data_preserves_chinese_results(self):
@@ -637,8 +669,8 @@ class AppTests(unittest.TestCase):
             side_effect=ValueError("missing ephemeris"),
         ):
             app = self.submit(self.new_app())
-        self.assertEqual(set(app.session_state["report"][2]), {"bazi", "ziwei", "heluo", *BIRTHDAY})
-        self.assertEqual(set(app.session_state["report"][3]), {"western", "jyotish", "qizheng"})
+        self.assertEqual(set(app.session_state["report"].charts), {"bazi", "ziwei", "heluo", *BIRTHDAY})
+        self.assertEqual(set(app.session_state["report"].errors), {"western", "jyotish", "qizheng"})
         self.assertTrue(app.warning)
         self.assertFalse(app.exception)
 
@@ -680,7 +712,7 @@ class AppTests(unittest.TestCase):
         self.submit(app)
         self.assertFalse(app.exception)
 
-        chart = app.session_state["report"][2]["bazi"]
+        chart = app.session_state["report"].charts["bazi"]
         bazi_tab = next(tab for tab in app.tabs if tab.label == "八字")
         self.assertIn("合沖刑害", [item.value for item in bazi_tab.subheader])
         rendered = [item.value for item in bazi_tab.markdown]
@@ -700,7 +732,7 @@ class AppTests(unittest.TestCase):
         self.submit(app)
         self.assertFalse(app.exception)
 
-        chart = app.session_state["report"][2]["bazi"]
+        chart = app.session_state["report"].charts["bazi"]
         self.assertIsNone(chart.current_luck)
         bazi_tab = next(tab for tab in app.tabs if tab.label == "八字")
         rendered = [item.value for item in bazi_tab.markdown]

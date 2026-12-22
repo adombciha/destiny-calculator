@@ -31,6 +31,7 @@ from app_ui.ai_engines import (
     stop_login,
     wait_for_url,
 )
+from app_ui.report import Report
 from destiny_calculator.ai_brief import DEFAULT_TOPIC, TOPICS, build_brief
 
 ANSWER_NOTE = "以下為 AI 的意見，不是命盤計算結果。"
@@ -94,16 +95,20 @@ class Chat:
         return [first, *reversed(kept)]
 
 
-def ask(chat: Chat, report, topic: str, question: str) -> Result:
+def _brief(report: Report, topic: str) -> str:
+    return build_brief(report.birth, report.query, report.charts, report.errors, topic)
+
+
+def ask(chat: Chat, report: Report, topic: str, question: str) -> Result:
     """Send one question in `chat`: the first carries the brief, later ones continue the conversation."""
-    seen, brief = (topic, report[1]), None
+    seen, brief = (topic, report.query), None
     if not chat.started():
-        prompt, brief = compose_prompt(build_brief(report, topic), question), seen
+        prompt, brief = compose_prompt(_brief(report, topic), question), seen
     elif seen in chat.briefs():
         prompt = compose_follow_up(question)
     else:
-        prompt = compose_follow_up(question, f"「{topic}」方向、查詢時間 {report[1]:%Y-%m-%d %H:%M}",
-                                   build_brief(report, topic))
+        prompt = compose_follow_up(question, f"「{topic}」方向、查詢時間 {report.query:%Y-%m-%d %H:%M}",
+                                   _brief(report, topic))
         brief = seen
     result = run_engine(chat.engine, prompt, session=chat.session, history=chat.history(), model=chat.model)
     if result.ok:
@@ -206,17 +211,17 @@ def _privacy_line(engine: Engine) -> str:
     return line
 
 
-def _current_chat(report, key: str, model: str | None) -> Chat:
+def _current_chat(report: Report, key: str, model: str | None) -> Chat:
     """The open conversation, or a new one when the person, the AI or the model changed."""
     chat = st.session_state.get("ai_chat")
-    if chat is None or (chat.birth, chat.engine, chat.model) != (report[0], key, model):
-        chat = st.session_state["ai_chat"] = Chat(report[0], key, model)
+    if chat is None or (chat.birth, chat.engine, chat.model) != (report.birth, key, model):
+        chat = st.session_state["ai_chat"] = Chat(report.birth, key, model)
     return chat
 
 
-def _drop_stale_chat(report) -> None:
+def _drop_stale_chat(report: Report) -> None:
     chat = st.session_state.get("ai_chat")
-    if chat is not None and chat.birth != report[0]:
+    if chat is not None and chat.birth != report.birth:
         del st.session_state["ai_chat"]  # it was about another person
 
 
@@ -224,7 +229,7 @@ def _restart() -> None:
     st.session_state.pop("ai_chat", None)
 
 
-def render(report, *, opened: bool) -> None:
+def render(report: Report, *, opened: bool) -> None:
     """The 「AI 問答」tab.
 
     Nothing runs until the tab is opened for the first time, so the result page never waits
