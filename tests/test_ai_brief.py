@@ -88,6 +88,38 @@ class BuildBriefTests(unittest.TestCase):
         self.assertIsNone(brief["八字"]["目前大運"])
         self.assertIsNone(brief["紫微斗數"]["目前大限"])
 
+    def test_childhood_limit_is_not_called_a_decadal_limit(self):
+        birth = BirthData(datetime(2025, 5, 12, 8), get_city("臺北"), "female")
+        local_query = datetime(2026, 12, 23, 12)
+        query = birth.resolve_query_time(local_query)
+        chart = calculate_ziwei(birth, local_query)
+        self.assertTrue(chart.is_childhood)
+        charts = {"ziwei": chart}
+        for topic in TOPICS:
+            with self.subTest(topic=topic):
+                ziwei = json.loads(build_brief(birth, query, charts, {}, topic))["紫微斗數"]
+                self.assertIsNone(ziwei["目前大限"])
+                self.assertEqual(ziwei["目前童限"]["干支"], "乙酉")
+                self.assertEqual(ziwei["目前童限"]["四化"], ["天機", "天梁", "紫微", "太陰"])
+                self.assertEqual(ziwei["目前童限"]["宮位對應"]["財帛"], "命宮")
+
+    def test_first_decadal_limit_starts_at_lunar_new_year(self):
+        birth = BirthData(datetime(2000, 8, 16, 4), get_city("臺北"), "female")
+
+        before = datetime(2002, 2, 11, 12)
+        before_brief = json.loads(
+            build_brief(birth, birth.resolve_query_time(before), {"ziwei": calculate_ziwei(birth, before)}, {}, "整體")
+        )["紫微斗數"]
+        self.assertIsNone(before_brief["目前大限"])
+        self.assertEqual(before_brief["目前童限"]["干支"], "戊寅")
+
+        after = datetime(2002, 2, 12, 12)
+        after_brief = json.loads(
+            build_brief(birth, birth.resolve_query_time(after), {"ziwei": calculate_ziwei(birth, after)}, {}, "整體")
+        )["紫微斗數"]
+        self.assertEqual(after_brief["目前大限"]["干支"], "壬午")
+        self.assertNotIn("目前童限", after_brief)
+
     @unittest.skipUnless(HAS_WESTERN, "Install the western extra and ephemeris to check the western summary.")
     def test_western_angles_and_planets_carry_their_signs(self):
         from destiny_calculator import calculate_western
