@@ -120,6 +120,41 @@ class BuildBriefTests(unittest.TestCase):
         self.assertEqual(after_brief["目前大限"]["干支"], "壬午")
         self.assertNotIn("目前童限", after_brief)
 
+    def test_childhood_lasts_through_age_five_for_the_latest_starting_chart(self):
+        # 火六局 has the latest first 大限 (虛歲 6).
+        birth = BirthData(datetime(2000, 2, 16, 4), get_city("臺北"), "female")
+        for year, age, is_childhood in ((2004, 5, True), (2005, 6, False)):
+            with self.subTest(age=age):
+                local_query = datetime(year, 7, 1, 12)
+                chart = calculate_ziwei(birth, local_query)
+                self.assertEqual((chart.five_elements_class, chart.nominal_age), ("火六局", age))
+                ziwei = json.loads(build_brief(
+                    birth, birth.resolve_query_time(local_query), {"ziwei": chart}, {}, "整體"
+                ))["紫微斗數"]
+                used, unused = ("目前童限", "目前大限") if is_childhood else ("目前大限", "目前童限")
+                self.assertEqual(ziwei[used]["干支"], chart.current_luck.gan_zhi)
+                self.assertIsNone(ziwei.get(unused))
+
+    def test_childhood_limit_survives_length_trimming(self):
+        birth = BirthData(datetime(2025, 5, 12, 8), get_city("臺北"), "female")
+        local_query = datetime(2026, 12, 23, 12)
+        charts = {"ziwei": calculate_ziwei(birth, local_query)}
+        brief = json.loads(build_brief(
+            birth, birth.resolve_query_time(local_query), charts, {}, "流年", limit=10
+        ))
+        self.assertIn("因長度省略", brief)
+        self.assertIsNone(brief["紫微斗數"]["目前大限"])
+        self.assertEqual(brief["紫微斗數"]["目前童限"]["干支"], "乙酉")
+
+    def test_brief_past_childhood_keeps_its_ziwei_keys(self):
+        for topic in TOPICS:
+            with self.subTest(topic=topic):
+                ziwei = json.loads(build_brief(*self.report, topic))["紫微斗數"]
+                self.assertEqual(
+                    list(ziwei),
+                    ["農曆生日", "命主", "身主", "五行局", "虛歲", "十二宮", "目前大限", "流年"],
+                )
+
     @unittest.skipUnless(HAS_WESTERN, "Install the western extra and ephemeris to check the western summary.")
     def test_western_angles_and_planets_carry_their_signs(self):
         from destiny_calculator import calculate_western
