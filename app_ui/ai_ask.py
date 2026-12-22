@@ -7,6 +7,7 @@ are called from app_ui.ai_engines.
 
 from __future__ import annotations
 
+import re
 import shutil
 import time
 from dataclasses import dataclass, field
@@ -281,16 +282,26 @@ def render(report: Report, *, opened: bool) -> None:
         st.rerun()
 
 
+# Streamlit's markdown reads "32~41歲…42~51歲" as strikethrough and "$1…$2" as a formula.
+# Code, web addresses, ~~real strikethrough~~ and marks already escaped are left alone.
+_LITERAL_MARKS = re.compile(r"(`+).*?\1|https?://[!-~]+|(?<![\\~])~(?!~)|(?<!\\)\$", re.DOTALL)
+
+
+def _literal_marks(text: str) -> str:
+    """Escape a single ~ and any $ so ranges and prices are shown as written."""
+    return _LITERAL_MARKS.sub(lambda m: "\\" + m[0] if m[0] in ("~", "$") else m[0], text)
+
+
 def _render_chat(chat: Chat) -> None:
     label = ENGINES[chat.engine].label
     for turn in chat.turns:
         with st.chat_message("user"):
-            st.markdown(turn.question)
+            st.markdown(_literal_marks(turn.question))
         with st.chat_message("assistant"):
             st.caption(f"{label} 的回答")
             if turn.result.ok:
                 st.info(ANSWER_NOTE)
-                st.markdown(turn.result.text)
+                st.markdown(_literal_marks(turn.result.text))
                 continue
             st.error(turn.result.text)
             if turn.result.detail:

@@ -389,6 +389,35 @@ class AppTests(unittest.TestCase):
             self.send(app)
         self.assertNotIn("我自己的問題", run.call_args.args[1], "an empty box sends the picked suggestion")
 
+    def test_ranges_and_prices_in_the_conversation_are_not_read_as_markdown(self):
+        app = self.open_ai_tab(self.submit(self.ai_app({"claude": True, "codex": False})))
+        question = "30~40歲和50~60歲哪段好？"
+        answer = "大限 32~41歲，42~51歲。預算 NT$30,000 到 NT$50,000。"
+        app.text_area(key="ai_own_prompt").input(question)
+        with patch("app_ui.ai_ask.run_engine", return_value=Result(True, answer, session="s-1")) as run:
+            self.send(app)
+        self.assertFalse(app.exception)
+        shown = " ".join(m.value for m in app.markdown)
+        self.assertIn(r"32\~41歲，42\~51歲", shown)
+        self.assertIn(r"NT\$30,000 到 NT\$50,000", shown)
+        self.assertIn(r"30\~40歲和50\~60歲哪段好？", shown)
+        self.assertIn(question, run.call_args.args[1])
+        self.assertEqual(app.session_state["ai_chat"].turns[0].result.text, answer)
+
+    def test_literal_marks_leaves_other_markdown_alone(self):
+        cases = (
+            ("~~刪~~ 1~2", r"~~刪~~ 1\~2"),
+            (r"\~ \$", r"\~ \$"),
+            ("`a~b $c`", "`a~b $c`"),
+            ("```\na~b $c\n```\n3~4", "```\na~b $c\n```\n3\\~4"),
+            ("https://a.b/~u/x 3~4", "https://a.b/~u/x 3\\~4"),
+            ("**粗** - x", "**粗** - x"),
+            ("", ""),
+        )
+        for text, expected in cases:
+            with self.subTest(text=text):
+                self.assertEqual(ai_ask._literal_marks(text), expected)
+
     def test_invalid_submission_removes_stale_report(self):
         app = self.submit(self.new_app())
         app.checkbox(key="use_now").uncheck().run()
