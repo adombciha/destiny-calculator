@@ -2,7 +2,7 @@
 
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import UTC, date, datetime, time, timedelta
+from datetime import UTC, date, datetime, time
 from functools import partial
 from pathlib import Path
 from typing import Literal
@@ -12,7 +12,7 @@ import streamlit as st
 from app_ui import ai_ask, birthday, classic
 from app_ui.classic import RenderContext, timing_label, timing_panel, timing_stamp
 from app_ui.classic import format_time as _format
-from app_ui.report import Report
+from app_ui.report import Report, adjacent_month_query, day_query, move_query
 from app_ui.theme import (
     ACCENT_CINNABAR,
     FOLIO_COLORS,
@@ -30,7 +30,6 @@ from destiny_calculator import western_timing
 from destiny_calculator.systems import PART_LABELS, SYSTEM_CATALOG, TIMING_LEVELS, system_status
 from destiny_calculator import (
     AmbiguousTimeError,
-    BaziChart,
     BirthData,
     BirthPlace,
     NonexistentTimeError,
@@ -112,58 +111,37 @@ def calculate_results(birth, query, *, natal_charts=None):
     return charts, errors
 
 
-def adjacent_month_query(chart, direction):
-    if direction not in (-1, 1):
-        raise ValueError("direction must be -1 or 1.")
-    birth = chart.birth
-    period = chart.flow_month
-    calculator = calculate_bazi if isinstance(chart, BaziChart) else calculate_ziwei
-    if direction < 0 and period.starts_at.astimezone(UTC) <= birth.utc_datetime:
-        return None
-    target = (
-        period.ends_at.astimezone(UTC)
-        if direction > 0
-        else period.starts_at.astimezone(UTC) - timedelta(seconds=1)
-    )
-    try:
-        local = target.astimezone(birth.resolved_datetime.tzinfo)
-        probe = calculator(birth, local.replace(tzinfo=None), fold=local.fold)
-        target = max(probe.flow_month.starts_at.astimezone(UTC), birth.utc_datetime)
-        local = target.astimezone(birth.resolved_datetime.tzinfo)
-        return birth.resolve_query_time(local.replace(tzinfo=None), fold=local.fold)
-    except ValueError:
-        return None
-
-
 def _reset_ziwei_browse(chart):
     st.session_state["ziwei_browse_anchor"] = chart
     st.session_state.pop("ziwei_browse_year", None)
     st.session_state.pop("ziwei_browse_period", None)
 
 
-def _set_query(birth, query=None, *, ziwei_mode=None):
+def _move_query(target=None, *, ziwei_mode=None):
+    """Move the stored report to target (None means now); a failed move keeps it as it was."""
+    report = st.session_state["report"]
     try:
-        resolved = birth.resolve_query_time() if query is None else query
-        previous = st.session_state.get("report")
-        charts, errors = calculate_results(
-            birth, resolved, natal_charts=previous.charts if previous and previous.birth == birth else None
+        report = move_query(
+            report,
+            report.birth.resolve_query_time() if target is None else target,
+            calculate_results,
+            labels=SYSTEMS,
+            required="ziwei" if ziwei_mode is not None else None,
         )
-        if ziwei_mode is not None and "ziwei" not in charts:
-            raise ValueError(errors["ziwei"])
-        if not charts and errors:
-            raise ValueError("；".join(f"{SYSTEMS[name]}：{error}" for name, error in errors.items()))
-        st.session_state["report"] = Report(birth, resolved, charts, errors)
-        st.session_state["query_date"] = resolved.date()
-        st.session_state["query_time"] = resolved.timetz().replace(tzinfo=None)
-        st.session_state["query_fold"] = "第二次" if resolved.fold else "第一次"
-        st.session_state["use_now"] = query is None
-        if query is None:
-            _reset_ziwei_browse(charts.get("ziwei"))
-        if ziwei_mode is not None:
-            st.session_state["ziwei_mode"] = ziwei_mode
-        st.session_state.pop("navigation_error", None)
     except ValueError as error:
         st.session_state["navigation_error"] = str(error)
+        return
+    query = report.query
+    st.session_state["report"] = report
+    st.session_state["query_date"] = query.date()
+    st.session_state["query_time"] = query.timetz().replace(tzinfo=None)
+    st.session_state["query_fold"] = "第二次" if query.fold else "第一次"
+    st.session_state["use_now"] = target is None
+    if target is None:
+        _reset_ziwei_browse(report.charts.get("ziwei"))
+    if ziwei_mode is not None:
+        st.session_state["ziwei_mode"] = ziwei_mode
+    st.session_state.pop("navigation_error", None)
 
 
 def _clear():
@@ -361,35 +339,31 @@ def _navigation(chart, name):
             "← 上一" + label,
             key=name + "_previous",
             disabled=previous is None,
-            on_click=_set_query,
-            args=(chart.birth, previous),
+            on_click=_move_query,
+            args=(previous,),
         )
-        st.button("回到現在", key=name + "_now", on_click=_set_query, args=(chart.birth,))
+        st.button("回到現在", key=name + "_now", on_click=_move_query)
         st.button(
             "下一" + label + " →",
             key=name + "_next",
             disabled=following is None,
-            on_click=_set_query,
-            args=(chart.birth, following),
+            on_click=_move_query,
+            args=(following,),
         )
     if previous is None or following is None:
         st.caption("停用的方向沒有可查詢的分段。")
 
 
-def _set_timeline_day(birth, query, date_key):
-    local = datetime.combine(st.session_state[date_key], query.time())
-    if local == query.replace(tzinfo=None):
-        _set_query(birth, query)
-        return
-    if local <= birth.local_datetime and local.date() == birth.local_datetime.date():
-        _set_query(birth, birth.resolved_datetime)
-        return
+def _set_timeline_day(date_key):
+    report = st.session_state["report"]
+    day = st.session_state[date_key]
     try:
-        target = birth.resolve_query_time(local)
+        target = day_query(report, day)
     except ValueError as error:
-        st.session_state["navigation_error"] = _input_error(error, local, birth.place)
+        local = datetime.combine(day, report.query.time())
+        st.session_state["navigation_error"] = _input_error(error, local, report.birth.place)
     else:
-        _set_query(birth, target)
+        _move_query(target)
 
 
 def _timeline(birth, query, years, periods):
@@ -411,7 +385,7 @@ def _timeline(birth, query, years, periods):
             "查看當日運限",
             type="primary",
             on_click=_set_timeline_day,
-            args=(birth, query, date_key),
+            args=(date_key,),
             width="stretch",
         )
         meta.caption(f"目前對照區間：{left_local} 至 {right_local}")
@@ -530,8 +504,8 @@ def main():
 
     browse_request = st.session_state.pop("ziwei_browse_request", None)
     if browse_request is not None:
-        birth, query, mode = browse_request
-        _set_query(birth, query, ziwei_mode=mode)
+        query, mode = browse_request
+        _move_query(query, ziwei_mode=mode)
 
     if "report" not in st.session_state:
         render_masthead(
