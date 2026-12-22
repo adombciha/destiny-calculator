@@ -375,6 +375,63 @@ class AppTests(unittest.TestCase):
         self.assertTrue(any("沒有完成" in c.value for c in app.caption))
         self.assertTrue([b for b in app.button if b.label == "登入 Claude 帳號"])
 
+    REJECTED = Result(False, "「Claude（快速）」還沒登入，或登入已經失效。", "代碼 1", signed_out=True)
+
+    def rejected_app(self):
+        """Claude looks signed in, but the CLI turns the first question down."""
+        patcher = patch.object(ai_ask.shutil, "which", return_value="/usr/bin/x")
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        app = self.open_ai_tab(self.submit(self.ai_app({"claude": True, "codex": False})))
+        app.text_area(key="ai_own_prompt").input("我自己的問題")
+        with patch("app_ui.ai_ask.run_engine", return_value=self.REJECTED):
+            self.send(app)
+        self.assertEqual(len(app.exception), 0)
+        return app
+
+    def assert_offers_sign_in_again(self, app):
+        self.assertTrue([b for b in app.button if b.label == "登入 Claude 帳號"])
+        shown = " ".join(m.value for m in app.markdown)
+        self.assertIn("Claude 帳號：登入已失效", shown)
+        self.assertNotIn("Claude 帳號：已登入", shown)
+
+    def test_rejected_sign_in_offers_the_sign_in_button_again(self):
+        app = self.rejected_app()
+        self.assert_offers_sign_in_again(app)
+        self.assertEqual(app.error[0].value, self.REJECTED.text)
+        self.assertIn("Claude（快速）", app.selectbox(key="ai_engine").options)
+        self.assertEqual(app.text_area(key="ai_own_prompt").value, "我自己的問題")
+        app.button(key="ai_recheck").click().run()
+        self.assert_offers_sign_in_again(app)
+
+    def test_signing_in_again_after_a_rejection_shows_signed_in(self):
+        app = self.rejected_app()
+        # Waits on stdin, so it is certainly still running during the rerun below.
+        script = "print('visit https://example.test/a', flush=True); input()"
+        with patch.dict(ai_ask.LOGIN_COMMANDS, {"claude": (sys.executable, "-c", script)}):
+            next(b for b in app.button if b.label == "登入 Claude 帳號").click().run()
+        login = app.session_state["ai_logins"]["claude"]
+        app.run()
+        self.assertIsNone(login.process.poll(), "a sign-in under way is not stopped")
+        ai_ask.send_code(login, "abc")
+        self.assertEqual(login.process.wait(timeout=10), 0)
+        app.run()
+        self.assertEqual(len(app.exception), 0)
+        self.assertTrue(any("Claude 帳號：已登入" in m.value for m in app.markdown))
+        self.assertFalse([b for b in app.button if b.label == "登入 Claude 帳號"])
+        self.assertFalse(login.log.exists())
+
+    def test_an_answer_after_a_rejection_clears_it(self):
+        app = self.rejected_app()
+        with patch("app_ui.ai_ask.run_engine", return_value=Result(False, "這次沒有回答，請稍後再試。")):
+            self.send(app)
+        self.assert_offers_sign_in_again(app)
+        with patch("app_ui.ai_ask.run_engine", return_value=Result(True, "答", session="s-1")):
+            self.send(app)
+        self.assertEqual(len(app.exception), 0)
+        self.assertTrue(any("Claude 帳號：已登入" in m.value for m in app.markdown))
+        self.assertFalse([b for b in app.button if b.label == "登入 Claude 帳號"])
+
     def test_sending_again_after_a_failure_sends_the_same_typed_question(self):
         app = self.open_ai_tab(self.submit(self.ai_app({"claude": True, "codex": False})))
         app.text_area(key="ai_own_prompt").input("我自己的問題")

@@ -207,6 +207,36 @@ class RunEngineTests(unittest.TestCase):
                 self.assertNotIn("接不上", outcome.text, "not a lost conversation: retrying it can work")
                 self.assertIn("再送一次", outcome.text)
 
+    def test_a_rejected_sign_in_is_recognised(self):
+        # Claude's words are from https://code.claude.com/docs/en/errors
+        claude = (
+            "Failed to authenticate: OAuth session expired and could not be refreshed",
+            "Failed to authenticate: OAuth token revoked. Please log in again or contact your administrator.",
+            "Failed to authenticate. API Error: 401 OAuth access token has expired",
+            "Please run /login · API Error: 401 Invalid authentication credentials",
+        )
+        codex = ("Your access token could not be refreshed because your refresh token was revoked. "
+                 "Please log out and sign in again.")
+        cases = [("claude-sonnet", _done(rc=1, out=_json(is_error=True, result=m)), "") for m in claude]
+        cases += [("claude-sonnet", cases[0][1], "s-9"), ("codex", _done(rc=1, err=codex), "")]
+        for key, result, session in cases:
+            with self.subTest(key=key, session=session, output=result.stdout or result.stderr):
+                outcome, _ = self.run_with(key, result, session=session)
+                self.assertFalse(outcome.ok)
+                self.assertTrue(outcome.signed_out)
+                self.assertIn("還沒登入", outcome.text)
+                self.assertNotIn("重新開始", outcome.text, "signing in again is enough")
+
+    def test_other_failures_do_not_count_as_signed_out(self):
+        for message in ("boom", "You've hit your usage limit. Try again later.",
+                        "stream disconnected before completion", "Overloaded", "Credit balance is too low",
+                        "No conversation found with session ID: s-9"):
+            with self.subTest(message):
+                outcome, _ = self.run_with("claude-sonnet", _done(rc=1, err=message), session="s-9")
+                self.assertFalse(outcome.signed_out)
+        outcome, _ = self.run_with("claude-sonnet", _done(out=_json(result="Claude 的完整回答內容", session_id="s")))
+        self.assertFalse(outcome.signed_out)
+
     def test_claude_error_flag_is_not_an_answer(self):
         outcome, _ = self.run_with("claude-sonnet", _done(out=_json(is_error=True, result="Credit balance is too low")))
         self.assertFalse(outcome.ok)

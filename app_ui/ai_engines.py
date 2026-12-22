@@ -103,6 +103,7 @@ class Result:
     text: str
     detail: str = ""
     session: str = ""  # the CLI's conversation id, for the next question
+    signed_out: bool = False  # the CLI turned down the saved sign-in
 
 
 def child_env() -> dict[str, str]:
@@ -143,7 +144,10 @@ def compose_follow_up(question: str, what: str = "", brief: str = "") -> str:
 
 # ---- Asking ----
 
-_NOT_SIGNED_IN = re.compile(r"not (signed|logged) in|log ?in", re.IGNORECASE)
+# A missing, expired or revoked sign-in. Claude's messages: https://code.claude.com/docs/en/errors
+# A bare 401 is not matched: it can turn up in ids and counts.
+_NOT_SIGNED_IN = re.compile(r"not (signed|logged) in|log ?in|failed to authenticate|oauth (access )?token"
+                            r"|API Error: 401|sign in again", re.IGNORECASE)
 _TAG = re.compile(r"<[^>]*>")
 # What each CLI prints when a saved conversation is gone (checked 2026-12-20 with an unknown
 # id; all three exit 1 and print it to stderr): Claude, Codex, agy.
@@ -240,7 +244,8 @@ def _result(engine: Engine, done: subprocess.CompletedProcess, session: str) -> 
         if answer:
             return Result(False, "這次的回答不完整，請再送一次。", f"原始回答：{answer}")
     if _NOT_SIGNED_IN.search(detail):
-        return Result(False, f"「{engine.label}」還沒登入，請先在「AI 帳號登入」完成登入。", detail)
+        return Result(False, f"「{engine.label}」還沒登入，或登入已經失效，請先在「AI 帳號登入」登入。", detail,
+                      signed_out=True)
     if session and _SESSION_LOST.search(detail):
         return Result(False, "這段對話接不上了（可能已經過期），請按「重新開始」再問一次。", detail)
     if session:
