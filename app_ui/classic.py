@@ -277,7 +277,7 @@ def _ziwei_browser(chart, years):
         if st.button("查看命盤", type="primary", key="ziwei_browse_view"):
             mode = "流年" if selected == "流年" else "流月"
             # Apply the selection before the next run creates the query widgets.
-            state["ziwei_browse_request"] = (chart.birth, query, mode)
+            state["ziwei_browse_request"] = (query, mode)
             st.rerun()
 
 
