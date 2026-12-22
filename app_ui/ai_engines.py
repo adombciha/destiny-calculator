@@ -4,7 +4,8 @@ Only subscription sign-ins are used: variables that would switch a CLI to pay-pe
 billing are removed from the child environment, and a sign-in made with an API key does
 not count as signed in. Claude runs with no tools and without the user's own settings,
 hooks and plugins. Codex runs in a read-only sandbox with hooks off, but still reads
-~/.codex/config.toml. agy runs sandboxed in plan mode: asked to create a file, it only
+~/.codex/config.toml (or $CODEX_HOME/config.toml when CODEX_HOME is set). agy runs
+sandboxed in plan mode: asked to create a file, it only
 proposed a plan. agy still loads the user's own setup under ~/.gemini (hooks, MCP servers,
 plugins), and there is no per-run switch for that: on 2026-12-20 an empty
 ANTIGRAVITY_CONFIG_REL_DIR still listed every MCP server. agy reads no stdin, so the
@@ -14,6 +15,7 @@ agy runs.
 A conversation continues the CLI's own saved session (Claude --resume, codex exec resume,
 agy --conversation), so a follow-up sends only the new question and the provider can
 reuse its cache. The CLIs keep those sessions under ~/.claude, ~/.codex and ~/.gemini.
+When CLAUDE_CONFIG_DIR or CODEX_HOME is set, Claude or Codex uses that folder instead.
 """
 
 from __future__ import annotations
@@ -84,6 +86,8 @@ CREDENTIAL_FILES = {
     "claude": Path.home() / ".claude" / ".credentials.json",
     "codex": Path.home() / ".codex" / "auth.json",
 }
+# Each CLI keeps its sign-in in this folder instead when the variable is set.
+CONFIG_DIR_VARIABLES = {"claude": "CLAUDE_CONFIG_DIR", "codex": "CODEX_HOME"}
 LOGIN_COMMANDS = {
     "claude": ("claude", "auth", "login", "--claudeai"),
     "codex": ("codex", "login", "--device-auth"),
@@ -301,6 +305,13 @@ def _is_embedding(model: dict) -> bool:
 
 # ---- Sign-in ----
 
+def _credential_file(tool: str) -> Path:
+    """Where the CLI itself keeps its sign-in: its own folder setting wins over the default."""
+    default = CREDENTIAL_FILES[tool]
+    folder = os.environ.get(CONFIG_DIR_VARIABLES[tool])
+    return Path(folder) / default.name if folder else default
+
+
 def _read_json(path: Path) -> dict:
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
@@ -321,8 +332,8 @@ def _agy_signed_in() -> bool:
 
 def login_status() -> dict[str, bool]:
     """Subscription sign-ins only: an API-key sign-in would bill per use, so it does not count."""
-    claude = bool(os.environ.get("CLAUDE_CODE_OAUTH_TOKEN")) or "claudeAiOauth" in _read_json(CREDENTIAL_FILES["claude"])
-    codex = _read_json(CREDENTIAL_FILES["codex"]).get("auth_mode") == "chatgpt"
+    claude = bool(os.environ.get("CLAUDE_CODE_OAUTH_TOKEN")) or "claudeAiOauth" in _read_json(_credential_file("claude"))
+    codex = _read_json(_credential_file("codex")).get("auth_mode") == "chatgpt"
     return {
         "claude": claude and shutil.which("claude") is not None,
         "codex": codex and shutil.which("codex") is not None,

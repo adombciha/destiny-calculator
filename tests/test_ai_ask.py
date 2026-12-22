@@ -529,7 +529,11 @@ class LoginTests(unittest.TestCase):
                         patch.object(ai_ask.shutil, "which", return_value="/usr/bin/x"),
                         # Never ask the real agy: the result would depend on this machine's sign-in.
                         patch.object(ai_ask, "_agy_signed_in", return_value=False),
-                        patch.dict(os.environ, {"CLAUDE_CODE_OAUTH_TOKEN": ""})):
+                        patch.dict(os.environ, {
+                            "CLAUDE_CODE_OAUTH_TOKEN": "",
+                            "CLAUDE_CONFIG_DIR": "",
+                            "CODEX_HOME": "",
+                        })):
             patcher.start()
             self.addCleanup(patcher.stop)
         self.files = files
@@ -603,6 +607,104 @@ class LoginTests(unittest.TestCase):
         env = popen.call_args.kwargs["env"]
         self.assertNotIn("CLAUDE_CODE_USE_FOUNDRY", env)
         self.assertNotIn("ANTHROPIC_PROFILE", env)
+
+
+@unittest.skipUnless(HAS_UI, "Install the ui extra to run interface tests.")
+class MovedSignInFolderTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.tmp)
+        self.defaults = {
+            "claude": self.tmp / "home" / ".claude" / ".credentials.json",
+            "codex": self.tmp / "home" / ".codex" / "auth.json",
+        }
+        for path in self.defaults.values():
+            path.parent.mkdir(parents=True, exist_ok=True)
+        for patcher in (
+            patch.dict(ai_ask.CREDENTIAL_FILES, self.defaults),
+            patch.object(ai_ask.shutil, "which", return_value="/usr/bin/x"),
+            patch.object(ai_ask, "_agy_signed_in", return_value=False),
+            patch.dict(os.environ, {
+                "CLAUDE_CODE_OAUTH_TOKEN": "",
+                "CLAUDE_CONFIG_DIR": "",
+                "CODEX_HOME": "",
+            }),
+        ):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def test_sign_in_is_read_from_the_folder_the_cli_uses(self):
+        work_claude = self.tmp / "work-claude"
+        work_codex = self.tmp / "work-codex"
+        work_claude.mkdir()
+        work_codex.mkdir()
+        (work_claude / ".credentials.json").write_text(json.dumps({"claudeAiOauth": {}}))
+        (work_codex / "auth.json").write_text(json.dumps({"auth_mode": "chatgpt"}))
+        env = {"CLAUDE_CONFIG_DIR": str(work_claude), "CODEX_HOME": str(work_codex)}
+        with patch.dict(os.environ, env):
+            self.assertEqual(ai_ask.login_status(), {"claude": True, "codex": True, "agy": False})
+            child = ai_ask.child_env()
+            self.assertEqual(child["CLAUDE_CONFIG_DIR"], str(work_claude))
+            self.assertEqual(child["CODEX_HOME"], str(work_codex))
+
+    def test_an_old_sign_in_in_the_default_folder_does_not_count_after_a_move(self):
+        self.defaults["claude"].write_text(json.dumps({"claudeAiOauth": {}}))
+        self.defaults["codex"].write_text(json.dumps({"auth_mode": "chatgpt"}))
+        empty_claude = self.tmp / "empty-claude"
+        empty_codex = self.tmp / "empty-codex"
+        empty_claude.mkdir()
+        empty_codex.mkdir()
+        with patch.dict(os.environ, {"CLAUDE_CONFIG_DIR": str(empty_claude), "CODEX_HOME": str(empty_codex)}):
+            self.assertEqual(ai_ask.login_status(), {"claude": False, "codex": False, "agy": False})
+
+    def test_an_empty_folder_setting_means_the_default_folder(self):
+        self.defaults["claude"].write_text(json.dumps({"claudeAiOauth": {}}))
+        self.defaults["codex"].write_text(json.dumps({"auth_mode": "chatgpt"}))
+        self.assertEqual(ai_ask.login_status(), {"claude": True, "codex": True, "agy": False})
+
+    def test_an_api_key_sign_in_in_a_moved_folder_does_not_count(self):
+        work_codex = self.tmp / "work-codex"
+        work_codex.mkdir()
+        (work_codex / "auth.json").write_text(json.dumps({"auth_mode": "apikey"}))
+        with patch.dict(os.environ, {"CODEX_HOME": str(work_codex)}):
+            self.assertFalse(ai_ask.login_status()["codex"])
+
+    def test_moving_one_tool_leaves_the_other_on_its_default_folder(self):
+        self.defaults["claude"].write_text(json.dumps({"claudeAiOauth": {}}))
+        self.defaults["codex"].write_text(json.dumps({"auth_mode": "chatgpt"}))
+        for variable, moved, kept in (("CLAUDE_CONFIG_DIR", "claude", "codex"), ("CODEX_HOME", "codex", "claude")):
+            with self.subTest(variable), patch.dict(os.environ, {variable: str(self.tmp / "not-made-yet")}):
+                status = ai_ask.login_status()
+                self.assertFalse(status[moved], "a missing folder must not fall back to the default")
+                self.assertTrue(status[kept])
+
+    def test_a_damaged_sign_in_file_in_a_moved_folder_means_not_signed_in(self):
+        (self.tmp / ".credentials.json").write_text("not json")
+        (self.tmp / "auth.json").write_text("[]")
+        with patch.dict(os.environ, {"CLAUDE_CONFIG_DIR": str(self.tmp), "CODEX_HOME": str(self.tmp)}):
+            self.assertEqual(ai_ask.login_status(), {"claude": False, "codex": False, "agy": False})
+
+    def test_claude_token_still_counts_when_the_moved_folder_is_empty(self):
+        env = {"CLAUDE_CODE_OAUTH_TOKEN": "t", "CLAUDE_CONFIG_DIR": str(self.tmp / "empty")}
+        with patch.dict(os.environ, env):
+            self.assertTrue(ai_ask.login_status()["claude"])
+
+    def test_signing_in_from_the_page_counts_once_the_cli_has_saved_it(self):
+        # A fake CLI that saves its sign-in where its folder variable says, as the real ones do.
+        cases = (("claude", "CLAUDE_CONFIG_DIR", ".credentials.json", {"claudeAiOauth": {}}),
+                 ("codex", "CODEX_HOME", "auth.json", {"auth_mode": "chatgpt"}))
+        for tool, variable, name, saved in cases:
+            folder = self.tmp / f"work-{tool}"
+            folder.mkdir()
+            script = (f"import os, pathlib; pathlib.Path(os.environ[{variable!r}], {name!r})"
+                      f".write_text({json.dumps(saved)!r})")
+            with (self.subTest(tool), patch.dict(os.environ, {variable: str(folder)}),
+                  patch.dict(ai_ask.LOGIN_COMMANDS, {tool: (sys.executable, "-c", script)})):
+                self.assertFalse(ai_ask.login_status()[tool])
+                login = ai_ask.start_login(tool)
+                self.addCleanup(ai_ask.stop_login, login)
+                self.assertEqual(login.process.wait(timeout=10), 0, ai_ask.login_output(login))
+                self.assertTrue(ai_ask.login_status()[tool])
 
 
 @unittest.skipUnless(HAS_UI, "Install the ui extra to run interface tests.")
