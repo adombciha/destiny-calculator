@@ -250,8 +250,8 @@ def _run_ollama(model: str, prompt: str, history: tuple[tuple[str, str], ...]) -
                 for m in ({"role": "user", "content": question}, {"role": "assistant", "content": answer})]
     body = json.dumps({"model": model, "stream": False, "think": False, "options": {"num_ctx": OLLAMA_NUM_CTX},
                        "messages": [*messages, {"role": "user", "content": prompt}]}).encode()
-    request = urllib.request.Request(f"{ollama_host()}/api/chat", body, {"Content-Type": "application/json"})
     try:
+        request = urllib.request.Request(f"{ollama_host()}/api/chat", body, {"Content-Type": "application/json"})
         with urllib.request.urlopen(request, timeout=TIMEOUT_SECONDS) as response:
             data = json.load(response)
         message = data.get("message") if isinstance(data, dict) else None
