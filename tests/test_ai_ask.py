@@ -16,6 +16,7 @@ HAS_UI = importlib.util.find_spec("streamlit") is not None
 if HAS_UI:
     from app_ui import ai_engines as ai_ask
     from app_ui.ai_ask import Chat, ask
+    from app_ui.report import Report
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -236,7 +237,7 @@ class ConversationTests(unittest.TestCase):
         from destiny_calculator import BirthData, calculate_bazi, get_city
         birth = BirthData(datetime(2000, 8, 16, 4), get_city("臺北"), "female")
         cls.query = birth.resolve_query_time(datetime(2026, 12, 19, 12))
-        cls.report = (birth, cls.query, {"bazi": calculate_bazi(birth, datetime(2026, 12, 19, 12))}, {})
+        cls.report = Report(birth, cls.query, {"bazi": calculate_bazi(birth, datetime(2026, 12, 19, 12))}, {})
 
     def ask(self, chat, question, topic="事業", result=None, report=None):
         result = result or ai_ask.Result(True, "完整的回答內容在這裡", session="s-1")
@@ -245,7 +246,7 @@ class ConversationTests(unittest.TestCase):
         return run
 
     def test_first_question_carries_the_brief_and_follow_ups_only_the_question(self):
-        chat = Chat(self.report[0], "claude-opus", None)
+        chat = Chat(self.report.birth, "claude-opus", None)
         first = self.ask(chat, "事業如何？")
         self.assertIn("命盤摘要", first.call_args.args[1])
         self.assertEqual(first.call_args.kwargs["session"], "")
@@ -255,7 +256,7 @@ class ConversationTests(unittest.TestCase):
         self.assertEqual([t.question for t in chat.turns], ["事業如何？", "那明年呢？"])
 
     def test_a_new_direction_sends_its_brief_once(self):
-        chat = Chat(self.report[0], "codex", None)
+        chat = Chat(self.report.birth, "codex", None)
         self.ask(chat, "事業如何？")
         run = self.ask(chat, "感情呢？", topic="感情")
         self.assertIn("補充「感情」方向", run.call_args.args[1])
@@ -263,13 +264,13 @@ class ConversationTests(unittest.TestCase):
         self.assertEqual(run.call_args.args[1], "追問：還有呢？")
 
     def test_an_answer_without_an_id_does_not_count_as_a_conversation(self):
-        chat = Chat(self.report[0], "gemini-neon", None)
+        chat = Chat(self.report.birth, "gemini-neon", None)
         self.ask(chat, "事業如何？", result=ai_ask.Result(True, "完整的回答內容在這裡"))
         run = self.ask(chat, "那明年呢？")
         self.assertIn("命盤摘要", run.call_args.args[1], "no id: the brief is sent again, never a bare follow-up")
 
     def test_a_failed_first_question_sends_the_brief_again(self):
-        chat = Chat(self.report[0], "claude-opus", None)
+        chat = Chat(self.report.birth, "claude-opus", None)
         self.ask(chat, "事業如何？", result=ai_ask.Result(False, "這次沒有回答"))
         run = self.ask(chat, "事業如何？")
         self.assertIn("命盤摘要", run.call_args.args[1])
@@ -278,10 +279,10 @@ class ConversationTests(unittest.TestCase):
         from datetime import datetime
 
         from destiny_calculator import calculate_bazi
-        birth = self.report[0]
+        birth = self.report.birth
         later = birth.resolve_query_time(datetime(2027, 6, 1, 12))
-        moved = (birth, later, {"bazi": calculate_bazi(birth, datetime(2027, 6, 1, 12))}, {})
-        chat = Chat(self.report[0], "claude-sonnet", None)
+        moved = Report(birth, later, {"bazi": calculate_bazi(birth, datetime(2027, 6, 1, 12))}, {})
+        chat = Chat(self.report.birth, "claude-sonnet", None)
         self.ask(chat, "事業如何？", result=ai_ask.Result(True, "完整的回答內容在這裡"))  # answered, but no id
         self.ask(chat, "那明年呢？", report=moved)  # still not started: full brief for 2027-06, gets s-1
         back = self.ask(chat, "回到今年呢？")
@@ -289,7 +290,7 @@ class ConversationTests(unittest.TestCase):
         self.assertEqual(back.call_args.kwargs["session"], "s-1")
 
     def test_a_failed_follow_up_keeps_the_conversation_and_a_new_id_is_used_next(self):
-        chat = Chat(self.report[0], "codex", None)
+        chat = Chat(self.report.birth, "codex", None)
         self.ask(chat, "事業如何？")
         self.ask(chat, "那明年呢？", result=ai_ask.Result(False, "這次沒有回答，請稍後再送一次"))
         self.assertEqual(chat.session, "s-1", "a failure keeps the conversation for a retry")
@@ -301,7 +302,7 @@ class ConversationTests(unittest.TestCase):
         self.assertEqual(after.call_args.args[1], "追問：再來呢？", "a new id is the same conversation: no brief resent")
 
     def test_local_history_is_trimmed_and_a_dropped_brief_is_sent_again(self):
-        chat = Chat(self.report[0], "ollama", "qwen3.5:4b")
+        chat = Chat(self.report.birth, "ollama", "qwen3.5:4b")
         first = self.ask(chat, "事業如何？", result=ai_ask.Result(True, "一" * 40))
         second = self.ask(chat, "感情呢？", topic="感情", result=ai_ask.Result(True, "二" * 40))
         brief_turn = len(second.call_args.args[1]) + 40
@@ -320,7 +321,7 @@ class ConversationTests(unittest.TestCase):
         ))
 
     def test_local_model_gets_the_earlier_turns(self):
-        chat = Chat(self.report[0], "ollama", "qwen3.5:4b")
+        chat = Chat(self.report.birth, "ollama", "qwen3.5:4b")
         first = self.ask(chat, "事業如何？", result=ai_ask.Result(True, "第一個完整回答"))
         run = self.ask(chat, "那明年呢？", result=ai_ask.Result(True, "第二個完整回答"))
         history = run.call_args.kwargs["history"]

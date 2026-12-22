@@ -7,9 +7,12 @@ for the palaces that matter to the chosen topic. Coordinates are never included.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
+from datetime import datetime
 import json
 
 from .export import export_chart_json
+from .models import BirthData
 from .systems import PART_LABELS, system_status
 from .western import format_zodiac
 
@@ -142,9 +145,16 @@ def _western(chart, query) -> dict:
     }
 
 
-def build_brief(report, topic: str = DEFAULT_TOPIC, *, limit: int = MAX_BRIEF_CHARS) -> str:
-    """Return the compact chart for `report` = (birth, query, charts, errors) as JSON text."""
-    birth, query, charts, errors = report
+def build_brief(
+    birth: BirthData,
+    query: datetime,
+    charts: Mapping[str, object],
+    errors: Mapping[str, str],
+    topic: str = DEFAULT_TOPIC,
+    *,
+    limit: int = MAX_BRIEF_CHARS,
+) -> str:
+    """Return the compact chart for `birth`, `query`, `charts` and `errors` as JSON text."""
     topic = topic if topic in TOPICS else DEFAULT_TOPIC
     # A manual place name is free text the user typed, so only known city names go out.
     manual = birth.place.name not in _known_cities()

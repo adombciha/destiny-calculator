@@ -37,7 +37,7 @@ class BuildBriefTests(unittest.TestCase):
     def test_every_topic_is_valid_json_within_the_limit(self):
         for topic in TOPICS:
             with self.subTest(topic=topic):
-                text = build_brief(self.report, topic)
+                text = build_brief(*self.report, topic)
                 self.assertLessEqual(len(text), MAX_BRIEF_CHARS)
                 brief = json.loads(text)
                 self.assertEqual(brief["想問的方向"], topic)
@@ -45,35 +45,35 @@ class BuildBriefTests(unittest.TestCase):
                 self.assertIn("命宮", brief["紫微斗數"]["十二宮"])
 
     def test_coordinates_never_leave(self):
-        text = build_brief(self.report, "整體")
+        text = build_brief(*self.report, "整體")
         self.assertNotIn("25.05", text)
         self.assertNotIn("121.52", text)
         self.assertEqual(json.loads(text)["出生"]["地點"], "臺北")
 
     def test_manual_place_name_is_not_sent(self):
         report = _report(BirthPlace("我家巷口", 24.1, 120.6, "Asia/Taipei"))
-        brief = json.loads(build_brief(report, "整體"))
+        brief = json.loads(build_brief(*report, "整體"))
         self.assertIsNone(brief["出生"]["地點"])
         self.assertEqual(brief["出生"]["時區"], "Asia/Taipei")
         self.assertNotIn("我家巷口", json.dumps(brief, ensure_ascii=False))
         self.assertNotIn("120.6", json.dumps(brief))
 
     def test_topic_brings_its_palaces(self):
-        self.assertIn("官祿", json.loads(build_brief(self.report, "事業"))["重點宮位"])
-        self.assertIn("財帛", json.loads(build_brief(self.report, "財運"))["重點宮位"])
-        self.assertIn("夫妻", json.loads(build_brief(self.report, "感情"))["重點宮位"])
+        self.assertIn("官祿", json.loads(build_brief(*self.report, "事業"))["重點宮位"])
+        self.assertIn("財帛", json.loads(build_brief(*self.report, "財運"))["重點宮位"])
+        self.assertIn("夫妻", json.loads(build_brief(*self.report, "感情"))["重點宮位"])
 
     def test_flow_year_topic_adds_coming_years(self):
-        brief = json.loads(build_brief(self.report, "流年"))
+        brief = json.loads(build_brief(*self.report, "流年"))
         self.assertEqual(len(brief["未來流年"]["八字"]), 3)
-        self.assertNotIn("未來流年", json.loads(build_brief(self.report, "事業")))
+        self.assertNotIn("未來流年", json.loads(build_brief(*self.report, "事業")))
 
     def test_unknown_topic_falls_back_to_overall(self):
-        self.assertEqual(json.loads(build_brief(self.report, "不指定"))["想問的方向"], "整體")
+        self.assertEqual(json.loads(build_brief(*self.report, "不指定"))["想問的方向"], "整體")
 
     def test_failed_chart_is_named_and_skipped(self):
         report = _report(errors={"ziwei": "超出範圍"}, with_ziwei=False)
-        brief = json.loads(build_brief(report, "整體"))
+        brief = json.loads(build_brief(*report, "整體"))
         self.assertNotIn("紫微斗數", brief)
         self.assertEqual(brief["無法計算"], {"ziwei": "超出範圍"})
 
@@ -81,7 +81,7 @@ class BuildBriefTests(unittest.TestCase):
         birth, query, charts, errors = self.report
         charts = dict(charts, bazi=replace(charts["bazi"], current_luck=None),
                       ziwei=replace(charts["ziwei"], current_luck=None))
-        brief = json.loads(build_brief((birth, query, charts, errors), "整體"))
+        brief = json.loads(build_brief(birth, query, charts, errors, "整體"))
         self.assertIsNone(brief["八字"]["目前大運"])
         self.assertIsNone(brief["紫微斗數"]["目前大限"])
 
@@ -91,7 +91,7 @@ class BuildBriefTests(unittest.TestCase):
 
         birth, query, charts, errors = self.report
         charts = dict(charts, western=calculate_western(birth, ephemeris_path=EPHEMERIS))
-        western = json.loads(build_brief((birth, query, charts, errors), "整體"))["西洋占星"]
+        western = json.loads(build_brief(birth, query, charts, errors, "整體"))["西洋占星"]
         self.assertRegex(western["上升"], r"^\S+座? \d{2}°")
         self.assertRegex(western["天頂"], r"^\S+座? \d{2}°")
         self.assertIn("太陽 獅子", " ".join(western["行星"]))
@@ -103,7 +103,7 @@ class BuildBriefTests(unittest.TestCase):
         report = _report(BirthPlace("特羅姆瑟", 69.6492, 18.9553, "Europe/Oslo"))
         birth, query, charts, errors = report
         charts = dict(charts, western=calculate_western(birth, ephemeris_path=EPHEMERIS))
-        brief = json.loads(build_brief((birth, query, charts, errors), "整體"))
+        brief = json.loads(build_brief(birth, query, charts, errors, "整體"))
         self.assertIsNone(brief["西洋占星"]["上升"])
         self.assertTrue(brief["西洋占星"]["行星"])
 
@@ -116,7 +116,7 @@ class BuildBriefTests(unittest.TestCase):
         birth, query, charts, errors = report
         western = calculate_western(birth, ephemeris_path=EPHEMERIS)
         charts = dict(charts, western=western)
-        text = build_brief((birth, query, charts, errors), "整體")
+        text = build_brief(birth, query, charts, errors, "整體")
         self.assertLessEqual(len(text), MAX_BRIEF_CHARS)
         brief = json.loads(text)
         self.assertEqual(
@@ -131,7 +131,7 @@ class BuildBriefTests(unittest.TestCase):
 
         birth, query, charts, errors = self.report
         charts = dict(charts, western=calculate_western(birth, ephemeris_path=EPHEMERIS))
-        brief = json.loads(build_brief((birth, query, charts, errors), "整體"))
+        brief = json.loads(build_brief(birth, query, charts, errors, "整體"))
         self.assertNotIn("無法計算的部分", brief["西洋占星"])
         self.assertNotIn("無法計算的部分", brief["八字"])
         self.assertNotIn("無法計算的部分", brief["紫微斗數"])
@@ -142,7 +142,7 @@ class BuildBriefTests(unittest.TestCase):
 
         birth, query, charts, errors = _report(BirthPlace("特羅姆瑟", 69.6492, 18.9553, "Europe/Oslo"))
         charts = dict(charts, western=calculate_western(birth, ephemeris_path=EPHEMERIS))
-        brief = json.loads(build_brief((birth, query, charts, errors), "整體", limit=10))
+        brief = json.loads(build_brief(birth, query, charts, errors, "整體", limit=10))
         self.assertNotIn("西洋占星", brief)
         self.assertNotIn("無法計算的部分", json.dumps(brief, ensure_ascii=False))
 
@@ -152,7 +152,7 @@ class BuildBriefTests(unittest.TestCase):
 
         birth, query, charts, _ = _report(BirthPlace("特羅姆瑟", 69.6492, 18.9553, "Europe/Oslo"))
         charts = dict(charts, western=calculate_western(birth, ephemeris_path=EPHEMERIS))
-        brief = json.loads(build_brief((birth, query, charts, {}), "整體"))
+        brief = json.loads(build_brief(birth, query, charts, {}, "整體"))
         self.assertNotIn("無法計算的部分", brief["八字"])
         self.assertNotIn("無法計算的部分", brief["紫微斗數"])
         self.assertNotIn("無法計算", brief)
@@ -160,19 +160,19 @@ class BuildBriefTests(unittest.TestCase):
 
     def test_whole_system_failure_keeps_top_level_listing_only(self):
         report = _report(errors={"western": "boom"})
-        brief = json.loads(build_brief(report, "整體"))
+        brief = json.loads(build_brief(*report, "整體"))
         self.assertEqual(brief["無法計算"], {"western": "boom"})
         self.assertNotIn("西洋占星", brief)
         self.assertNotIn("無法計算的部分", json.dumps(brief, ensure_ascii=False))
 
     def test_still_too_long_after_every_drop_says_so(self):
-        brief = json.loads(build_brief(self.report, "流年", limit=10))
+        brief = json.loads(build_brief(*self.report, "流年", limit=10))
         self.assertTrue(brief["仍超過長度上限"])
         self.assertEqual(set(brief["因長度省略"]), {"未來流年", "重點宮位"})
 
     def test_too_long_brief_drops_sections_and_says_so(self):
-        full = build_brief(self.report, "流年")
-        text = build_brief(self.report, "流年", limit=len(full) - 1)
+        full = build_brief(*self.report, "流年")
+        text = build_brief(*self.report, "流年", limit=len(full) - 1)
         brief = json.loads(text)
         self.assertIn("因長度省略", brief)
         for name in brief["因長度省略"]:
