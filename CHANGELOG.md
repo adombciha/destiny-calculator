@@ -17,6 +17,7 @@
 - 新增 `calendar_rules.py`，本命四柱干支的規則只寫一處；河洛、九星不再呼叫整個 `calculate_bazi`，八字失敗時不會連帶失敗；稱骨、宿曜、七政不再 import `bazi` 的私有函式。`bazi._pillar` 改名為 `bazi.pillar`。結果不變（#18 第一部分）。
 - 時區與 `fold` 解析（含 `AmbiguousTimeError`、`NonexistentTimeError`）、支援年份 1900–2099 和 23:00 的輔助函式移到 `calendar_rules.py`。`time_utils.py` 只剩流年範圍的限制，舊的匯入路徑不保留；從 `destiny_calculator` 匯入的名稱不變。八字與紫微的 `_flow_forecast` 改為公開的 `flow_forecast`。新增測試，在節氣時刻和當天 23:00 比對 lunar-python 與紫微的農曆日期。命盤結果、錯誤訊息、規則版本與匯出格式不變（#18 部分）。
 - 系統目錄 `SystemInfo` 新增 `leap_month`（`LeapMonthRule`：規則與來源），紫微、稱骨、宿曜、河洛四個用農曆月的系統各記一條，河洛的來源標「未查證」；頁面「計算規則與資料來源」會顯示。命盤結果不變（#18 部分）。
+- izthon 的農曆換算和五年農曆表修正從 `ziwei.py` 移到 `calendar_rules.py`。稱骨、宿曜、河洛改用同一個 `lunar_date()` 取農曆年月日與閏月，不再各自判讀 lunar-python 以負數表示的閏月。命盤結果、規則版本與匯出格式不變（#18 部分）。
 
 ### Fixed
 
