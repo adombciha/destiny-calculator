@@ -1,3 +1,4 @@
+import http.client
 import importlib.util
 import io
 import json
@@ -358,6 +359,81 @@ class OllamaTests(unittest.TestCase):
             self.assertEqual(ai_ask.ollama_host(), "http://10.0.0.5:11434")
         with patch.dict(os.environ, {"OLLAMA_HOST": ""}):
             self.assertEqual(ai_ask.ollama_host(), "http://127.0.0.1:11434")
+
+    def test_host_without_a_port_uses_the_ollama_default(self):
+        cases = (
+            ("0.0.0.0", "http://0.0.0.0:11434"),
+            ("192.168.1.5", "http://192.168.1.5:11434"),
+            ("myserver", "http://myserver:11434"),
+            ("myserver/", "http://myserver:11434"),
+            (":11434", "http://127.0.0.1:11434"),
+            ("::1", "http://[::1]:11434"),
+            ("[::1]", "http://[::1]:11434"),
+        )
+        for value, expected in cases:
+            with self.subTest(value), patch.dict(os.environ, {"OLLAMA_HOST": value}):
+                self.assertEqual(ai_ask.ollama_host(), expected)
+
+    def test_explicit_port_or_scheme_is_kept(self):
+        cases = (
+            ("10.0.0.5:8080", "http://10.0.0.5:8080"),
+            ("[::1]:5000", "http://[::1]:5000"),
+            ("h:5/api", "http://h:5/api"),
+            ("http://h", "http://h"),
+            ("https://h/", "https://h"),
+            ("http://h:1/", "http://h:1"),
+        )
+        for value, expected in cases:
+            with self.subTest(value), patch.dict(os.environ, {"OLLAMA_HOST": value}):
+                self.assertEqual(ai_ask.ollama_host(), expected)
+
+    def test_model_list_asks_the_default_port(self):
+        with (patch.dict(os.environ, {"OLLAMA_HOST": "192.168.1.5"}),
+              patch.object(ai_ask.urllib.request, "urlopen", return_value=io.BytesIO(b'{"models": []}')) as urlopen):
+            self.assertEqual(ai_ask.ollama_models(), [])
+        self.assertEqual(urlopen.call_args.args[0], "http://192.168.1.5:11434/api/tags")
+
+    def test_malformed_port_is_reported_instead_of_crashing(self):
+        for value in ("192.168.1.5:abc", "http://192.168.1.5:abc"):
+            with self.subTest(value), patch.dict(os.environ, {"OLLAMA_HOST": value}):
+                self.assertEqual(ai_ask.ollama_models(), [])
+                outcome = ai_ask.run_engine("ollama", "問題", model="m")
+            self.assertFalse(outcome.ok)
+            self.assertIn("連不到這台電腦上的模型", outcome.text)
+            self.assertIn("OLLAMA_HOST", outcome.detail)
+
+    def test_spaces_path_and_full_ipv6_addresses_get_the_default_port(self):
+        cases = (
+            ("  192.168.1.5  ", "http://192.168.1.5:11434"),
+            ("myserver/proxy/", "http://myserver:11434/proxy"),
+            ("fe80::1234:5678", "http://[fe80::1234:5678]:11434"),
+        )
+        for value, expected in cases:
+            with self.subTest(value), patch.dict(os.environ, {"OLLAMA_HOST": value}):
+                self.assertEqual(ai_ask.ollama_host(), expected)
+
+    def test_question_is_sent_to_the_default_port(self):
+        reply = io.BytesIO(json.dumps({"message": {"content": "這是完整的回答"}}).encode())
+        with (patch.dict(os.environ, {"OLLAMA_HOST": "0.0.0.0"}),
+              patch.object(ai_ask.urllib.request, "urlopen", return_value=reply) as urlopen):
+            self.assertTrue(ai_ask.run_engine("ollama", "問題", model="m").ok)
+        self.assertEqual(urlopen.call_args.args[0].full_url, "http://0.0.0.0:11434/api/chat")
+
+    def test_truncated_reply_is_reported_instead_of_crashing(self):
+        with patch.object(ai_ask.urllib.request, "urlopen", side_effect=http.client.IncompleteRead(b"{")):
+            self.assertEqual(ai_ask.ollama_models(), [])
+            outcome = ai_ask.run_engine("ollama", "問題", model="m")
+        self.assertFalse(outcome.ok)
+        self.assertIn("連不到這台電腦上的模型", outcome.text)
+
+    def test_doubled_or_trailing_colon_is_reported_instead_of_crashing(self):
+        # Rejected while the URL is parsed, so nothing is sent over the network.
+        for value in ("192.168.1.5::11434", "myserver:11434:"):
+            with self.subTest(value), patch.dict(os.environ, {"OLLAMA_HOST": value}):
+                self.assertEqual(ai_ask.ollama_models(), [])
+                outcome = ai_ask.run_engine("ollama", "問題", model="m")
+                self.assertFalse(outcome.ok)
+                self.assertIn("連不到這台電腦上的模型", outcome.text)
 
     def test_chat_request_sends_the_whole_conversation(self):
         reply = io.BytesIO(json.dumps({"message": {"content": "這是完整的回答"}}).encode())

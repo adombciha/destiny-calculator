@@ -18,6 +18,7 @@ reuse its cache. The CLIs keep those sessions under ~/.claude, ~/.codex and ~/.g
 
 from __future__ import annotations
 
+import http.client
 import json
 import os
 import re
@@ -33,6 +34,7 @@ from pathlib import Path
 TIMEOUT_SECONDS = 300
 STATUS_TIMEOUT_SECONDS = 10
 OLLAMA_NUM_CTX = 32768
+OLLAMA_DEFAULT_PORT = 11434
 LOGIN_URL_WAIT_SECONDS = 8
 # An answer with fewer characters than this, once tags are removed, is a broken output
 # (seen once from Claude: 「Ꮯ<reasoning_effort>10</reasoning_effort>」), not a reply.
@@ -99,8 +101,18 @@ def child_env() -> dict[str, str]:
 
 
 def ollama_host() -> str:
-    host = os.environ.get("OLLAMA_HOST", "").strip() or "127.0.0.1:11434"
-    return (host if "://" in host else "http://" + host).rstrip("/")
+    """The server address from OLLAMA_HOST, read as Ollama does: a host without a scheme or port uses 11434."""
+    raw = os.environ.get("OLLAMA_HOST", "").strip()
+    if "://" in raw:  # a full URL keeps its scheme's own default port
+        return raw.rstrip("/")
+    host, slash, path = raw.partition("/")
+    if host.count(":") > 1 and not host.startswith("["):  # bare IPv6
+        host = f"[{host}]"
+    if not re.search(r":[0-9]+$", host):
+        host += f":{OLLAMA_DEFAULT_PORT}"
+    if host.startswith(":"):  # only a port, or nothing set
+        host = "127.0.0.1" + host
+    return f"http://{host}{slash}{path}".rstrip("/")
 
 
 def compose_prompt(brief: str, question: str) -> str:
@@ -238,8 +250,8 @@ def _run_ollama(model: str, prompt: str, history: tuple[tuple[str, str], ...]) -
                 for m in ({"role": "user", "content": question}, {"role": "assistant", "content": answer})]
     body = json.dumps({"model": model, "stream": False, "think": False, "options": {"num_ctx": OLLAMA_NUM_CTX},
                        "messages": [*messages, {"role": "user", "content": prompt}]}).encode()
-    request = urllib.request.Request(f"{ollama_host()}/api/chat", body, {"Content-Type": "application/json"})
     try:
+        request = urllib.request.Request(f"{ollama_host()}/api/chat", body, {"Content-Type": "application/json"})
         with urllib.request.urlopen(request, timeout=TIMEOUT_SECONDS) as response:
             data = json.load(response)
         message = data.get("message") if isinstance(data, dict) else None
@@ -249,7 +261,7 @@ def _run_ollama(model: str, prompt: str, history: tuple[tuple[str, str], ...]) -
     except urllib.error.HTTPError as error:  # the server runs but refused, e.g. a deleted model or no memory
         return Result(False, "這台電腦上的模型這次沒有回答，請換一個模型再試。",
                       f"HTTP {error.code}：{_tail(error.read().decode('utf-8', 'replace'))}")
-    except (urllib.error.URLError, OSError, ValueError) as error:
+    except (urllib.error.URLError, http.client.HTTPException, OSError, ValueError) as error:
         return Result(False, "連不到這台電腦上的模型（可能沒有開啟）。請改用其他選項，或請管理這台電腦的人協助。",
                       f"OLLAMA_HOST={ollama_host()}：{error}")
     if not answer:
@@ -264,7 +276,7 @@ def ollama_models(timeout: float = 3) -> list[str]:
     try:
         with urllib.request.urlopen(f"{ollama_host()}/api/tags", timeout=timeout) as response:
             data = json.load(response)
-    except (urllib.error.URLError, OSError, ValueError):
+    except (urllib.error.URLError, http.client.HTTPException, OSError, ValueError):
         return []
     models = data.get("models") if isinstance(data, dict) else None
     if not isinstance(models, list):
