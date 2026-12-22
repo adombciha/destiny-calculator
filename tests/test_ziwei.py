@@ -21,7 +21,7 @@ from destiny_calculator import (
     get_city,
     render_ziwei_svg,
 )
-from destiny_calculator import ziwei
+from destiny_calculator import calendar_rules, ziwei
 from destiny_calculator.ziwei import _browse_months, _browse_years
 
 
@@ -534,7 +534,7 @@ class ZiweiLunarTableTests(unittest.TestCase):
                 for offset in offsets:
                     day = first_day + timedelta(days=offset)
                     expected = (year, abs(month.getMonth()), offset + 1, leap)
-                    got = ziwei.solar_to_lunar(day)
+                    got = calendar_rules.solar_to_lunar(day)
                     actual = (got.lunar_year, got.lunar_month, got.lunar_day, got.is_leap)
                     if actual != expected:
                         mismatches.append((day.isoformat(), actual, expected))
@@ -549,7 +549,7 @@ class ZiweiLunarTableTests(unittest.TestCase):
             date(2060, 4, 30): (2060, 4, 1, False),
         }.items():
             with self.subTest(day=day):
-                got = ziwei.solar_to_lunar(day)
+                got = calendar_rules.solar_to_lunar(day)
                 self.assertEqual((got.lunar_year, got.lunar_month, got.lunar_day, got.is_leap), expected)
 
     def test_ziwei_and_chenggu_agree_on_1954_lunar_day(self):
@@ -579,7 +579,7 @@ class ZiweiLunarTableTests(unittest.TestCase):
 
     def test_constants_and_convertor_tables_are_both_rebound_and_guard_is_safe(self):
         self.assertEqual(constants.LUNAR_INFO, convertor.LUNAR_INFO)
-        reapplied = ziwei._fixed_lunar_info(convertor.LUNAR_INFO)
+        reapplied = calendar_rules._fixed_lunar_info(convertor.LUNAR_INFO)
         self.assertIsInstance(reapplied, tuple)
         self.assertEqual(reapplied, convertor.LUNAR_INFO)
 
@@ -588,7 +588,7 @@ class ZiweiLunarTableTests(unittest.TestCase):
         synthetic[1933 - 1900] = 0x6E95
         synthetic[2033 - 1900] = 0x12345
         original_tuple = tuple(synthetic)
-        patched = ziwei._fixed_lunar_info(original_tuple)
+        patched = calendar_rules._fixed_lunar_info(original_tuple)
         self.assertEqual(original_tuple[1933 - 1900], 0x6E95)
         self.assertEqual(patched[1933 - 1900], 0x16A95)
         self.assertEqual(patched[2033 - 1900], 0x12345)
@@ -606,10 +606,10 @@ class ZiweiLunarTableTests(unittest.TestCase):
         )
         for (year, month, day, is_leap), expected_solar in cases:
             with self.subTest(lunar=(year, month, day, is_leap)):
-                solar = ziwei.lunar_to_solar(f"{year}-{month}-{day}", is_leap)
+                solar = calendar_rules.lunar_to_solar(f"{year}-{month}-{day}", is_leap)
                 actual_solar = date(solar.solar_year, solar.solar_month, solar.solar_day)
                 self.assertEqual(actual_solar, expected_solar)
-                back = ziwei.solar_to_lunar(actual_solar)
+                back = calendar_rules.solar_to_lunar(actual_solar)
                 self.assertEqual(
                     (back.lunar_year, back.lunar_month, back.lunar_day, back.is_leap),
                     (year, month, day, is_leap),

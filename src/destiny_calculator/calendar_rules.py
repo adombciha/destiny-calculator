@@ -1,4 +1,4 @@
-"""Shared calendar rules: local civil time, supported years, lunar-python and 23:00.
+"""Shared calendar rules: local civil time, supported years, both lunar engines and 23:00.
 
 Local input is resolved without silently changing ambiguous times. Solar-term instants are
 UTC+8, and the natal gan-zhi rule lives here.
@@ -6,10 +6,14 @@ UTC+8, and the natal gan-zhi rule lives here.
 
 from calendar import monthrange
 from datetime import UTC, date, datetime, timedelta, timezone, tzinfo
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, NamedTuple
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
+# ziwei takes the izthon converters from here so they are never used without the table fix below.
+from izthon.lunar_lite import LunarDate, lunar_to_solar, solar_to_lunar
+from izthon.lunar_lite import constants as _izthon_constants, convertor as _izthon_convertor
 from lunar_python import Solar
+from lunar_python.util import LunarUtil
 
 if TYPE_CHECKING:  # models imports this module at runtime
     from .models import BirthData
@@ -17,6 +21,25 @@ if TYPE_CHECKING:  # models imports this module at runtime
 # The engine's solar terms are fixed UTC+8, not historical Asia/Shanghai time.
 CALENDAR_TIMEZONE = timezone(timedelta(hours=8))
 FIRST_YEAR, LAST_YEAR = 1900, 2099
+
+# izthon 0.2.0 ships the common calendar.js lunar table, which is wrong for five lunar years
+# in 1900–2099: month starts one day off, and 2033 has 閏七月 instead of 閏十一月. Use lunar-python's
+# words so Ziwei gives the same lunar dates as the other systems.
+_LUNAR_INFO_FIXES = {  # year: (izthon 0.2.0 word, lunar-python word)
+    1933: (0x6E95, 0x16A95), 1954: (0xA5D0, 0xA5B0), 1956: (0x52D0, 0x52B0),
+    2033: (0x4BD7, 0x4AFB), 2060: (0xA2E0, 0x92E0),
+}
+
+
+def _fixed_lunar_info(table: tuple[int, ...]) -> tuple[int, ...]:
+    fixed = list(table)
+    for year, (wrong, right) in _LUNAR_INFO_FIXES.items():
+        if fixed[year - 1900] == wrong:  # leave a table a newer izthon already corrected
+            fixed[year - 1900] = right
+    return tuple(fixed)
+
+
+_izthon_constants.LUNAR_INFO = _izthon_convertor.LUNAR_INFO = _fixed_lunar_info(_izthon_convertor.LUNAR_INFO)
 
 
 class AmbiguousTimeError(ValueError):
@@ -102,6 +125,24 @@ def calendar_datetime(solar: Solar) -> datetime:
         solar.getHour(), solar.getMinute(), solar.getSecond(),
         tzinfo=CALENDAR_TIMEZONE,
     )
+
+
+class LunarDay(NamedTuple):
+    year: int
+    month: int  # 1-12, also for a leap month
+    day: int
+    is_leap: bool
+
+
+def lunar_date(day: date) -> LunarDay:
+    """Chinese lunar date of a civil date, from lunar-python."""
+    lunar = Solar.fromYmd(day.year, day.month, day.day).getLunar()
+    return LunarDay(lunar.getYear(), abs(lunar.getMonth()), lunar.getDay(), lunar.getMonth() < 0)
+
+
+def lunar_year_gan_zhi(year: int) -> str:
+    """Gan-zhi of a lunar year, which changes at Lunar New Year rather than 立春."""
+    return LunarUtil.JIA_ZI[(year - 1984) % 60]
 
 
 def natal_gan_zhi(birth: "BirthData") -> tuple[str, str, str, str]:

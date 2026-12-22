@@ -2,7 +2,7 @@
 
 from dataclasses import dataclass
 
-from .calendar_rules import solar
+from .calendar_rules import lunar_date
 from .models import BirthData
 
 XIUYAO_RULE_VERSION = "xiuyao-27-chinese-lunar-v1"
@@ -41,15 +41,15 @@ def calculate_xiuyao(birth: BirthData) -> XiuyaoChart:
     """Use the Chinese lunar calendar for the civil birth date; Japanese 旧暦 can differ by a day."""
     if not isinstance(birth, BirthData):
         raise ValueError("birth must be a BirthData.")
-    lunar = solar(birth.local_datetime).getLunar()
-    month, day = abs(lunar.getMonth()), lunar.getDay()
+    lunar = lunar_date(birth.local_datetime.date())
+    month, day = lunar.month, lunar.day
     natal = mansion_for(month, day)
     start = MANSIONS.index(natal)
     others = (MANSIONS[(start + offset) % 27] for offset in range(27))
     return XiuyaoChart(
         birth=birth,
         lunar_month=month,
-        leap_month=lunar.getMonth() < 0,
+        leap_month=lunar.is_leap,
         lunar_day=day,
         mansion=natal,
         relations=tuple((other, relation(natal, other)) for other in others),

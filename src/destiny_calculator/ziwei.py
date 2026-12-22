@@ -12,36 +12,15 @@ from izthon.astro.functional_horoscope import FunctionalHoroscope, HoroscopeItem
 from izthon.astro.functional_palace import FunctionalPalace
 from izthon.data import STARS_INFO, earthly_branches, heavenly_stems
 from izthon.i18n import kot, t, using_language
-from izthon.lunar_lite import LunarDate, lunar_to_solar, solar_to_lunar
-from izthon.lunar_lite import constants as _izthon_constants, convertor as _izthon_convertor
 from izthon.star.functional_star import FunctionalStar
 from izthon.util import time_to_index
 
 from . import time_utils
 from .calendar_rules import (
-    LAST_YEAR, hour_branch_index, local_midnight, roll_late_zi, shift_local_years,
+    LAST_YEAR, LunarDate, hour_branch_index, local_midnight, lunar_to_solar, roll_late_zi,
+    shift_local_years, solar_to_lunar,
 )
 from .models import BirthData
-
-# izthon 0.2.0 ships the common calendar.js lunar table, which is wrong for five lunar years
-# in 1900–2099: month starts one day off, and 2033 has 閏七月 instead of 閏十一月. Use lunar-python's
-# words so Ziwei gives the same lunar dates as the other systems.
-_LUNAR_INFO_FIXES = {  # year: (izthon 0.2.0 word, lunar-python word)
-    1933: (0x6E95, 0x16A95), 1954: (0xA5D0, 0xA5B0), 1956: (0x52D0, 0x52B0),
-    2033: (0x4BD7, 0x4AFB), 2060: (0xA2E0, 0x92E0),
-}
-
-
-def _fixed_lunar_info(table: tuple[int, ...]) -> tuple[int, ...]:
-    fixed = list(table)
-    for year, (wrong, right) in _LUNAR_INFO_FIXES.items():
-        if fixed[year - 1900] == wrong:  # leave a table a newer izthon already corrected
-            fixed[year - 1900] = right
-    return tuple(fixed)
-
-
-_izthon_constants.LUNAR_INFO = _izthon_convertor.LUNAR_INFO = _fixed_lunar_info(_izthon_convertor.LUNAR_INFO)
-
 
 TRADITIONAL = str.maketrans({"闰": "閏", "腊": "臘"})
 BRANCHES = "子丑寅卯辰巳午未申酉戌亥"

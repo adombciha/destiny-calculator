@@ -2,7 +2,7 @@
 
 from dataclasses import dataclass
 
-from .calendar_rules import hour_branch_index, roll_late_zi, solar
+from .calendar_rules import hour_branch_index, lunar_date, lunar_year_gan_zhi, roll_late_zi
 from .models import BirthData
 
 CHENGGU_RULE_VERSION = "chenggu-majority-table-v1"
@@ -58,18 +58,17 @@ def calculate_chenggu(birth: BirthData) -> ChengguChart:
         raise ValueError("birth must be a BirthData.")
     local = birth.local_datetime
     hour_branch = _BRANCHES[hour_branch_index(local.hour)]
-    lunar = solar(roll_late_zi(local)).getLunar()
-    month, day = lunar.getMonth(), lunar.getDay()
-    leap = month < 0
+    lunar = lunar_date(roll_late_zi(local).date())
+    month, day, leap = lunar.month, lunar.day, lunar.is_leap
     # A leap month weighs as its own month through the 15th and as the next month after.
-    weighted = abs(month) % 12 + 1 if leap and day > 15 else abs(month)
-    year = lunar.getYearInGanZhi()
+    weighted = month % 12 + 1 if leap and day > 15 else month
+    year = lunar_year_gan_zhi(lunar.year)
     weight = YEAR[year] + MONTH[weighted - 1] + DAY[day - 1] + HOUR[hour_branch]
     liang, qian = divmod(weight, 10)
     return ChengguChart(
         birth=birth,
         year_gan_zhi=year,
-        lunar_month=abs(month),
+        lunar_month=month,
         leap_month=leap,
         lunar_day=day,
         hour_branch=hour_branch,
