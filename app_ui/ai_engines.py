@@ -39,9 +39,14 @@ LOGIN_URL_WAIT_SECONDS = 8
 # An answer with fewer characters than this, once tags are removed, is a broken output
 # (seen once from Claude: 「Ꮯ<reasoning_effort>10</reasoning_effort>」), not a reply.
 MIN_ANSWER_CHARS = 5
+# Claude Code ranks cloud-provider switches, ANTHROPIC_PROFILE and the federation
+# variables above the subscription login: https://code.claude.com/docs/en/authentication
 PAY_PER_USE_VARIABLES = (
     "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL",
+    "ANTHROPIC_PROFILE", "ANTHROPIC_FEDERATION_RULE_ID",
     "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX",
+    "CLAUDE_CODE_USE_FOUNDRY", "CLAUDE_CODE_USE_MANTLE",
+    "CLAUDE_CODE_USE_ANTHROPIC_AWS", "CLAUDE_CODE_USE_ANTHROPIC_GOOGLE_CLOUD",
     "OPENAI_API_KEY", "CODEX_API_KEY",
     "GEMINI_API_KEY", "GOOGLE_API_KEY", "GOOGLE_GENAI_USE_VERTEXAI",
 )

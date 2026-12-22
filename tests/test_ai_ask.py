@@ -113,8 +113,12 @@ class RunEngineTests(unittest.TestCase):
         self.assertEqual(models, ["gemini-helium-medium", "gemini-4-neon-high"])
 
     # Written out here rather than read from the module, so a name dropped there fails.
-    PAY_PER_USE = ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL", "CLAUDE_CODE_USE_BEDROCK",
-                   "CLAUDE_CODE_USE_VERTEX", "OPENAI_API_KEY", "CODEX_API_KEY",
+    PAY_PER_USE = ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL",
+                   "ANTHROPIC_PROFILE", "ANTHROPIC_FEDERATION_RULE_ID",
+                   "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX",
+                   "CLAUDE_CODE_USE_FOUNDRY", "CLAUDE_CODE_USE_MANTLE",
+                   "CLAUDE_CODE_USE_ANTHROPIC_AWS", "CLAUDE_CODE_USE_ANTHROPIC_GOOGLE_CLOUD",
+                   "OPENAI_API_KEY", "CODEX_API_KEY",
                    "GEMINI_API_KEY", "GOOGLE_API_KEY", "GOOGLE_GENAI_USE_VERTEXAI")
 
     def test_pay_per_use_settings_never_reach_the_child_but_the_subscription_token_does(self):
@@ -577,6 +581,16 @@ class LoginTests(unittest.TestCase):
         self.addCleanup(login.log.unlink, missing_ok=True)
         self.assertEqual(popen.call_args.args[0], ("codex", "login", "--device-auth"))
         self.assertNotIn("CODEX_API_KEY", popen.call_args.kwargs["env"])
+
+    def test_claude_sign_in_does_not_get_another_provider(self):
+        env_vars = {"CLAUDE_CODE_USE_FOUNDRY": "1", "ANTHROPIC_PROFILE": "work"}
+        with patch.object(ai_ask.subprocess, "Popen") as popen, patch.dict(os.environ, env_vars):
+            login = ai_ask.start_login("claude")
+        self.addCleanup(login.log.unlink, missing_ok=True)
+        self.assertEqual(popen.call_args.args[0], ("claude", "auth", "login", "--claudeai"))
+        env = popen.call_args.kwargs["env"]
+        self.assertNotIn("CLAUDE_CODE_USE_FOUNDRY", env)
+        self.assertNotIn("ANTHROPIC_PROFILE", env)
 
 
 @unittest.skipUnless(HAS_UI, "Install the ui extra to run interface tests.")
