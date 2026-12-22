@@ -9,7 +9,8 @@ from destiny_calculator import (
     export_chart_json,
     get_city,
 )
-from destiny_calculator.time_utils import MAX_FLOW_YEARS, shift_local_years, validate_flow_years
+from destiny_calculator.calendar_rules import shift_local_years
+from destiny_calculator.time_utils import MAX_FLOW_YEARS, validate_flow_years
 from destiny_calculator.timing import timing_bounds
 
 TP = ZoneInfo("Asia/Taipei")

@@ -5,10 +5,9 @@ import platform
 from dataclasses import fields, is_dataclass
 from datetime import UTC, datetime
 
-from .bazi import BaziChart
+from .bazi import BaziChart, flow_forecast as bazi_flow_forecast
 from .birthday_card import BirthdayCardChart
 from .chenggu import ChengguChart
-from .bazi import _flow_forecast as _bazi_flow_forecast
 from .heluo import HeluoChart
 from .jyotish import JyotishChart
 from .ninestar import NineStarChart
@@ -20,8 +19,7 @@ from .tzolkin import TzolkinChart
 from .timing import timing_bounds, timing_window
 from .western import WesternChart
 from .xiuyao import XiuyaoChart
-from .ziwei import ZiweiChart
-from .ziwei import _flow_forecast as _ziwei_flow_forecast
+from .ziwei import ZiweiChart, flow_forecast as ziwei_flow_forecast
 
 
 Chart = BaziChart | ZiweiChart | WesternChart | JyotishChart | QizhengChart | HeluoChart | NineStarChart | BirthdayCardChart | TzolkinChart | ChengguChart | XiuyaoChart
@@ -92,9 +90,9 @@ def export_report_json(
         data = {f.name: _value(getattr(chart, f.name)) for f in fields(chart) if f.name not in ("birth", "periods")}
         timing_error = None
         if name == "bazi":
-            data["flow_forecast"] = _value(_bazi_flow_forecast(chart, bazi_years))
+            data["flow_forecast"] = _value(bazi_flow_forecast(chart, bazi_years))
         elif name == "ziwei":
-            data["flow_forecast"] = _value(_ziwei_flow_forecast(chart, ziwei_years))
+            data["flow_forecast"] = _value(ziwei_flow_forecast(chart, ziwei_years))
         elif name == "western":
             if periods_requested:
                 try:

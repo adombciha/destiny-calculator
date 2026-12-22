@@ -653,7 +653,7 @@ class ZiweiLunarTableTests(unittest.TestCase):
 
         # Flow forecast across 2033-08..2034-08 stays contiguous and uses the corrected month spans.
         start_chart = calculate_ziwei(birth, datetime(2033, 8, 1, 12))
-        forecast = ziwei._flow_forecast(start_chart, (0, 1))
+        forecast = ziwei.flow_forecast(start_chart, (0, 1))
         spans = [(m.starts_at.date(), m.ends_at.date()) for m in forecast["months"]]
         for prev, nxt in zip(forecast["months"], forecast["months"][1:]):
             self.assertEqual(prev.ends_at, nxt.starts_at)

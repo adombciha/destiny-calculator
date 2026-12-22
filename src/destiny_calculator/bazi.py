@@ -9,9 +9,11 @@ from itertools import combinations
 from lunar_python import Lunar, Solar
 from lunar_python.util import LunarUtil
 
-from .calendar_rules import CALENDAR_TIMEZONE, calendar_datetime, natal_gan_zhi, solar
+from .calendar_rules import (
+    CALENDAR_TIMEZONE, LAST_YEAR, calendar_datetime, natal_gan_zhi, shift_local_years, solar,
+)
 from .models import BirthData
-from .time_utils import MAX_FLOW_YEARS, shift_local_years, validate_flow_years
+from .time_utils import MAX_FLOW_YEARS, validate_flow_years
 
 TRADITIONAL = str.maketrans({"财": "財", "伤": "傷", "杀": "殺"})
 
@@ -262,7 +264,7 @@ def _flow_month(query: datetime, lunar: Lunar, day_stem: str) -> BaziPeriod:
     )
 
 
-def _flow_forecast(
+def flow_forecast(
     chart: BaziChart, years: tuple[int, int]
 ) -> dict[str, datetime | list[BaziPeriod]]:
     before, after = validate_flow_years(
@@ -273,7 +275,7 @@ def _flow_forecast(
     requested_start = shift_local_years(query, -before)
     requested_end = shift_local_years(query, after)
     start = max(requested_start.astimezone(UTC), chart.birth.utc_datetime)
-    end = min(requested_end.astimezone(UTC), datetime(2100, 1, 1, tzinfo=zone).astimezone(UTC))
+    end = min(requested_end.astimezone(UTC), datetime(LAST_YEAR + 1, 1, 1, tzinfo=zone).astimezone(UTC))
     annual, monthly, luck = [], [], []
     if start < end:
         luck = [
@@ -346,11 +348,11 @@ def calculate_bazi(
     start_solar = yun.getStartSolar()
     zone = birth.resolved_datetime.tzinfo
     luck_periods = []
-    for cycle in yun.getDaYun((2100 - calendar_birth.year) // 10 + 2)[1:]:
+    for cycle in yun.getDaYun((LAST_YEAR + 1 - calendar_birth.year) // 10 + 2)[1:]:
         index = cycle.getIndex() - 1
         starts_at = calendar_datetime(start_solar.nextYear(index * 10)).astimezone(zone)
         ends_at = calendar_datetime(start_solar.nextYear((index + 1) * 10)).astimezone(zone)
-        if starts_at.year > 2099:
+        if starts_at.year > LAST_YEAR:
             break
         luck_periods.append(
             _with_period_relations(

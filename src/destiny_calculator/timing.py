@@ -3,7 +3,8 @@
 from dataclasses import dataclass
 from datetime import UTC, datetime
 
-from .time_utils import MAX_FLOW_YEARS, shift_local_years, validate_flow_years
+from .calendar_rules import shift_local_years
+from .time_utils import MAX_FLOW_YEARS, validate_flow_years
 
 
 @dataclass(frozen=True, slots=True)

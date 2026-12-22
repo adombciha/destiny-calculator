@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from math import isfinite
 
-from .time_utils import shift_local_years
+from .calendar_rules import shift_local_years
 from .timing import TimingPeriod
 from .western import PLANETS, SIGNS, WesternChart, _LOCK
 
