@@ -91,6 +91,23 @@ class SystemCatalogTests(unittest.TestCase):
             with self.subTest(bad=bad), self.assertRaisesRegex(ValueError, r"^Unsupported chart system\.$"):
                 system_of(bad)
 
+    def test_lunar_month_systems_name_their_leap_month_rule_and_source(self):
+        for name in ("ziwei", "chenggu", "xiuyao", "heluo"):
+            with self.subTest(name=name):
+                leap = SYSTEM_CATALOG[name].leap_month
+                self.assertIsNotNone(leap)
+                self.assertIsInstance(leap.rule, str)
+                self.assertTrue(leap.rule)
+                self.assertIsInstance(leap.source, str)
+                self.assertTrue(leap.source)
+        self.assertEqual(SYSTEM_CATALOG["heluo"].leap_month.source, "未查證")
+        self.assertIn("十五日", SYSTEM_CATALOG["chenggu"].leap_month.rule)
+
+    def test_solar_term_and_solar_systems_have_no_leap_month_rule(self):
+        for name in ("bazi", "ninestar", "qizheng", "western", "jyotish", "tzolkin", "birthday_card"):
+            with self.subTest(name=name):
+                self.assertIsNone(SYSTEM_CATALOG[name].leap_month)
+
 
 class SystemStatusTests(unittest.TestCase):
     @staticmethod

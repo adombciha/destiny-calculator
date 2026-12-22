@@ -509,7 +509,13 @@ def _render_rules_expander(charts, timing):
             if name in charts:
                 chart = charts[name]
                 engine = getattr(chart, "engine_version", None)
-                st.write(f"{label}｜" + (f"引擎 {engine}｜" if engine else "") + f"規則 {chart.rule_version}")
+                leap = SYSTEM_CATALOG[name].leap_month
+                st.write(
+                    f"{label}｜"
+                    + (f"引擎 {engine}｜" if engine else "")
+                    + f"規則 {chart.rule_version}"
+                    + (f"｜閏月 {leap.rule}（{leap.source}）" if leap else "")
+                )
         if timing:
             st.write(f"西洋時間主星｜規則 {timing.rule_version}")
         st.caption(
