@@ -131,6 +131,17 @@ def _refresh_status() -> None:
     st.session_state["ai_ollama_models"] = ollama_models()
 
 
+def _set_rejected(tool: str, rejected: bool) -> None:
+    """Remember a sign-in the CLI turned down: its file is still there, so login_status() can't tell."""
+    known = st.session_state.get("ai_rejected", frozenset())
+    st.session_state["ai_rejected"] = known | {tool} if rejected else known - {tool}
+
+
+def _note_sign_in(tool: str, result: Result) -> None:
+    if result.signed_out or result.ok:  # any other failure says nothing about the sign-in
+        _set_rejected(tool, result.signed_out)
+
+
 def _begin_login(tool: str) -> None:
     logins = st.session_state.setdefault("ai_logins", {})
     if tool in logins:
@@ -155,7 +166,8 @@ def _send_code(tool: str) -> None:
 def _render_login_row(tool: str, signed_in: bool) -> None:
     account = ACCOUNTS[tool]
     logins = st.session_state.setdefault("ai_logins", {})
-    if signed_in:
+    # A rejected sign-in goes on to the button: the branch below would stop a new sign-in under way.
+    if signed_in and tool not in st.session_state.get("ai_rejected", ()):
         st.write(f"✓ {account}：已登入")
         if tool in logins:
             stop_login(logins.pop(tool))
@@ -163,12 +175,13 @@ def _render_login_row(tool: str, signed_in: bool) -> None:
     finished = logins.get(tool)
     if finished is not None and finished.process.poll() == 0:  # done in the browser: check again, not "failed"
         stop_login(logins.pop(tool))
+        _set_rejected(tool, False)
         _refresh_status()
         st.rerun()
     if shutil.which(tool) is None:
         st.write(f"{account}：這台電腦還沒有安裝需要的程式，請管理這台電腦的人協助安裝。")
         return
-    st.write(f"{account}：還沒登入")
+    st.write(f"{account}：{'登入已失效，請重新登入' if signed_in else '還沒登入'}")
     if error := st.session_state.get(f"ai_login_error_{tool}"):
         st.error("登入沒辦法開始，請管理這台電腦的人協助。")
         with st.expander("技術細節"):
@@ -246,7 +259,8 @@ def render(report: Report, *, opened: bool) -> None:
     st.session_state.setdefault("ai_topic_choice", DEFAULT_TOPIC)
     st.caption("排盤結果本身不含解讀。這裡可以請 AI 根據你的命盤回答問題，也可以一直追問；回答只是 AI 的意見。")
     choices = _available(status)
-    with st.expander("AI 帳號登入", expanded=not choices):
+    rejected = any(status.get(tool) for tool in st.session_state.get("ai_rejected", ()))
+    with st.expander("AI 帳號登入", expanded=not choices or rejected):
         _render_logins(status)
     if not choices:
         st.info("目前還沒有可以用的 AI。請先在上面登入一個帳號。")
@@ -278,6 +292,7 @@ def render(report: Report, *, opened: bool) -> None:
             # The turn is saved inside the spinner: leaving it can raise a rerun when the
             # user clicked something while waiting, and the answer would be lost.
             result = ask(chat, report, topic, question)
+            _note_sign_in(ENGINES[key].tool, result)
         st.session_state["ai_answered"] = result.ok
         st.rerun()
 
