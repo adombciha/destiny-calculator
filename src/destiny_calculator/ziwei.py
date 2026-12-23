@@ -271,16 +271,21 @@ def _browse_years(
     return tuple(periods)
 
 
+def lunar_month_label(lunar: LunarDate) -> str:
+    label = LUNAR_MONTH_NAMES[lunar.lunar_month - 1]
+    if lunar.is_leap:
+        half = "前半" if lunar.lunar_day <= 15 else "後半"
+        label = f"閏{label}（{half}）"
+    return label
+
+
 def _browse_months(start: datetime, end: datetime) -> tuple[tuple[str, datetime, datetime], ...]:
     periods = []
     cursor = start
     end_utc = end.astimezone(UTC)
     while cursor.astimezone(UTC) < end_utc:
         lunar = solar_to_lunar(cursor.date())
-        label = LUNAR_MONTH_NAMES[lunar.lunar_month - 1]
-        if lunar.is_leap:
-            half = "前半" if lunar.lunar_day <= 15 else "後半"
-            label = f"閏{label}（{half}）"
+        label = lunar_month_label(lunar)
         _, month_end = _lunar_month_dates(lunar)
         next_month = local_midnight(month_end, cursor.tzinfo)
         periods.append((label, cursor, min(next_month, end, key=lambda value: value.astimezone(UTC))))

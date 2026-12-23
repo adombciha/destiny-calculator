@@ -11,10 +11,12 @@ from collections.abc import Mapping
 from datetime import datetime
 import json
 
+from .calendar_rules import solar_to_lunar
 from .export import export_chart_json
 from .models import BirthData
 from .systems import PART_LABELS, system_status
 from .western import format_zodiac
+from .ziwei import lunar_month_label
 
 TOPICS: dict[str, tuple[str, ...]] = {
     "整體": (
@@ -64,7 +66,7 @@ FOCUS_PALACES: dict[str, tuple[str, ...]] = {
 # any chart well inside a 32K-token local model with room left for the answer.
 MAX_BRIEF_CHARS = 16_000
 # Sections dropped, in this order, when the brief is still too long.
-_DROP_ORDER = ("西洋占星", "未來流年", "重點宮位")
+_DROP_ORDER = ("西洋占星", "未來流年", "今年流月", "重點宮位")
 _FORECAST_YEARS = 3
 
 
@@ -91,8 +93,24 @@ def _stars(stars) -> list[str]:
     return [s["name"] + (s["brightness"] or "") + (f"化{s['mutagen']}" if s["mutagen"] else "") for s in stars]
 
 
-def _bazi(chart, query, topic) -> tuple[dict, list]:
-    years = (0, _FORECAST_YEARS) if topic == "流年" else (0, 0)
+def _this_year_and_later(d: dict) -> tuple[list[dict], list[dict]]:
+    forecast = d.get("flow_forecast") or {}
+    start = datetime.fromisoformat(d["flow_year"]["starts_at"])
+    end = datetime.fromisoformat(d["flow_year"]["ends_at"])
+    months = [
+        m for m in forecast.get("months", [])
+        if start <= datetime.fromisoformat(m["starts_at"]) < end
+    ]
+    years = [
+        y for y in forecast.get("years", [])
+        if datetime.fromisoformat(y["starts_at"]) >= end
+    ]
+    return months, years
+
+
+def _bazi(chart, query, topic) -> tuple[dict, list[dict], list[dict]]:
+    # Look back one year so earlier months of the current flow year are included.
+    years = (1, _FORECAST_YEARS) if topic == "流年" else (0, 0)
     d = _data(chart, query, years)
     section = {
         "四柱": {name: _pillar(d[key]) for name, key in (("年", "year"), ("月", "month"), ("日", "day"), ("時", "hour"))},
@@ -101,8 +119,10 @@ def _bazi(chart, query, topic) -> tuple[dict, list]:
         "流年": _period(d["flow_year"]),
         "流月": _period(d["flow_month"]),
     }
-    forecast = [_period(y) for y in (d.get("flow_forecast") or {}).get("years", [])[1:]]
-    return section, forecast
+    raw_months, raw_years = _this_year_and_later(d)
+    months = [_period(m) for m in raw_months]
+    forecast = [_period(y) for y in raw_years]
+    return section, months, forecast
 
 
 def _palace_roles(layer: dict, palaces: list) -> dict:
@@ -110,8 +130,9 @@ def _palace_roles(layer: dict, palaces: list) -> dict:
     return {p["name"]: role for p, role in zip(palaces, layer["palace_names"]) if role in ("命宮", "官祿", "財帛", "夫妻", "疾厄")}
 
 
-def _ziwei(chart, query, topic) -> tuple[dict, dict, list]:
-    years = (0, _FORECAST_YEARS) if topic == "流年" else (0, 0)
+def _ziwei(chart, query, topic) -> tuple[dict, dict, list[dict], list[dict]]:
+    # Look back one year so earlier months of the current flow year are included.
+    years = (1, _FORECAST_YEARS) if topic == "流年" else (0, 0)
     d = _data(chart, query, years)
     palaces = d["palaces"]
     luck = (
@@ -137,8 +158,20 @@ def _ziwei(chart, query, topic) -> tuple[dict, dict, list]:
         p["name"]: {"輔星": _stars(p["minor_stars"]), "雜曜": _stars(p["adjective_stars"])}
         for p in palaces if p["name"] in FOCUS_PALACES[topic]
     }
-    forecast = [{"干支": y["gan_zhi"], "四化": y["mutagens"]} for y in (d.get("flow_forecast") or {}).get("years", [])[1:]]
-    return section, focus, forecast
+    raw_months, raw_years = _this_year_and_later(d)
+    months = [
+        {
+            "月": lunar_month_label(solar_to_lunar(datetime.fromisoformat(m["starts_at"]).date())),
+            "干支": m["gan_zhi"],
+            "四化": m["mutagens"],
+            "命宮": palaces[m["palace_names"].index("命宮")]["name"],
+            "起": m["starts_at"][:10],
+            "迄": m["ends_at"][:10],
+        }
+        for m in raw_months
+    ]
+    forecast = [{"干支": y["gan_zhi"], "四化": y["mutagens"]} for y in raw_years]
+    return section, focus, months, forecast
 
 
 def _western(chart, query) -> dict:
@@ -175,11 +208,18 @@ def build_brief(
         },
         "查詢時間": query.isoformat(timespec="minutes"),
     }
+    months: dict = {}
     forecast: dict = {}
     if "bazi" in charts:
-        brief["八字"], forecast["八字"] = _bazi(charts["bazi"], query, topic)
+        brief["八字"], bazi_months, forecast["八字"] = _bazi(charts["bazi"], query, topic)
+        if bazi_months:
+            months["八字"] = bazi_months
     if "ziwei" in charts:
-        brief["紫微斗數"], brief["重點宮位"], forecast["紫微斗數"] = _ziwei(charts["ziwei"], query, topic)
+        brief["紫微斗數"], brief["重點宮位"], ziwei_months, forecast["紫微斗數"] = _ziwei(charts["ziwei"], query, topic)
+        if ziwei_months:
+            months["紫微斗數"] = ziwei_months
+    if months:
+        brief["今年流月"] = months
     if any(forecast.values()):
         brief["未來流年"] = forecast
     if "western" in charts:
