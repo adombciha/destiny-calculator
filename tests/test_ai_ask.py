@@ -237,6 +237,21 @@ class RunEngineTests(unittest.TestCase):
         outcome, _ = self.run_with("claude-sonnet", _done(out=_json(result="Claude 的完整回答內容", session_id="s")))
         self.assertFalse(outcome.signed_out)
 
+    def test_a_blocked_sign_in_refresh_does_not_count_as_signed_out(self):
+        # The saved sign-in was not turned down, and with a full disk a new one could not be saved either.
+        for message in (
+            "Failed to refresh OAuth token: another Claude Code process is refreshing it or exited mid-refresh. "
+            "This is usually transient; retry in a minute, and if it persists close other Claude Code processes "
+            "or sign in again",
+            "Failed to refresh OAuth token: the disk that holds the Claude Code config directory (~/.claude by "
+            "default), or your disk quota on it, is full. Delete files you no longer need on that disk and retry; "
+            "signing in again won't help",
+        ):
+            with self.subTest(message):
+                outcome, _ = self.run_with("claude-sonnet", _done(rc=1, out=_json(is_error=True, result=message)))
+                self.assertFalse(outcome.signed_out)
+                self.assertIn("請稍後再試", outcome.text)
+
     def test_bare_401_and_non_auth_outcomes_do_not_count_as_signed_out(self):
         for message in ("Error 401: temporary failure", "session 401 timed out", "401 tokens"):
             with self.subTest(message=message):

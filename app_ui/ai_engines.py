@@ -148,6 +148,8 @@ def compose_follow_up(question: str, what: str = "", brief: str = "") -> str:
 # A bare 401 is not matched: it can turn up in ids and counts.
 _NOT_SIGNED_IN = re.compile(r"not (signed|logged) in|log ?in|failed to authenticate|oauth (access )?token"
                             r"|API Error: 401|sign in again", re.IGNORECASE)
+# Another process holds the refresh, or the disk is full: the sign-in was not turned down (same page).
+_REFRESH_BLOCKED = re.compile(r"failed to refresh oauth token", re.IGNORECASE)
 _TAG = re.compile(r"<[^>]*>")
 # What each CLI prints when a saved conversation is gone (checked 2026-12-20 with an unknown
 # id; all three exit 1 and print it to stderr): Claude, Codex, agy.
@@ -243,7 +245,7 @@ def _result(engine: Engine, done: subprocess.CompletedProcess, session: str) -> 
             return Result(True, answer, session=new_session or session)
         if answer:
             return Result(False, "這次的回答不完整，請再送一次。", f"原始回答：{answer}")
-    if _NOT_SIGNED_IN.search(detail):
+    if _NOT_SIGNED_IN.search(detail) and not _REFRESH_BLOCKED.search(detail):
         return Result(False, f"「{engine.label}」還沒登入，或登入已經失效，請先在「AI 帳號登入」登入。", detail,
                       signed_out=True)
     if session and _SESSION_LOST.search(detail):
