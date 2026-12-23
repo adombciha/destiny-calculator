@@ -152,6 +152,54 @@ def _render_bazi_relations(chart) -> None:
                     st.write(line)
 
 
+def _bazi_browser(chart, years) -> None:
+    with st.expander("八字多年流年流月瀏覽", key="bazi_browse_open", on_change="rerun") as panel:
+        if not panel.open:
+            return
+        state = st.session_state
+        anchor = state.get("bazi_browse_anchor") or chart
+        state["bazi_browse_anchor"] = anchor
+        st.caption(
+            f"瀏覽基準 {format_time(anchor.query_datetime)}。節氣流年於立春換年；"
+            "只列出側欄「回溯／預測」範圍內的節氣月。"
+        )
+        forecast = dc.bazi.flow_forecast(anchor, years)
+        current = chart.query_datetime.astimezone(UTC)
+
+        def contains(period):
+            return period.starts_at.astimezone(UTC) <= current < period.ends_at.astimezone(UTC)
+
+        year_options = {
+            f"{p.starts_at.year} {p.pillar.gan_zhi}": p for p in forecast["years"] or [anchor.flow_year]
+        }
+        default = next((label for label, p in year_options.items() if contains(p)), next(iter(year_options)))
+        # Writing the key before each widget keeps the selection when the option list changes.
+        chosen = state.get("bazi_browse_year")
+        state["bazi_browse_year"] = chosen if chosen in year_options else default
+        year = year_options[st.selectbox(
+            "節氣流年", tuple(year_options), key="bazi_browse_year",
+            on_change=state.pop, args=("bazi_browse_period", None),
+        )]
+        first, last = year.starts_at.astimezone(UTC), year.ends_at.astimezone(UTC)
+        periods = {"流年": year}
+        periods.update({
+            f"{m.pillar.gan_zhi}（{m.starts_at.date().isoformat()} 起）": m
+            for m in forecast["months"] or [anchor.flow_month]
+            if first <= m.starts_at.astimezone(UTC) < last
+        })
+        chosen = state.get("bazi_browse_period")
+        state["bazi_browse_period"] = chosen if chosen in periods else "流年"
+        period = periods[st.radio("流年或節氣月", tuple(periods), horizontal=True, key="bazi_browse_period")]
+        st.caption(f"有效期間 {format_time(period.starts_at)} 至 {format_time(period.ends_at)}（不含）")
+        # Read the target on the click run: an on_click argument would lag one selection behind.
+        if st.button("查看命盤", type="primary", key="bazi_browse_view"):
+            query = chart.query_datetime if contains(period) else max(
+                period.starts_at, chart.birth.resolved_datetime, key=lambda t: t.astimezone(UTC)
+            )
+            state["browse_request"] = (query, "bazi", None)
+            st.rerun()
+
+
 def bazi(chart, ctx):
     pillars = (("年柱", chart.year), ("月柱", chart.month), ("日柱", chart.day), ("時柱", chart.hour))
     render_cards(
@@ -185,6 +233,8 @@ def bazi(chart, ctx):
             f"節氣流年：{format_time(chart.flow_year.starts_at)} 至 {format_time(chart.flow_year.ends_at)}（不含）"
             f" ｜ 節氣流月：{format_time(chart.flow_month.starts_at)} 至 {format_time(chart.flow_month.ends_at)}（不含）"
         )
+
+    _bazi_browser(chart, ctx.years)
 
     _chart_preview(
         chart,
@@ -277,7 +327,7 @@ def _ziwei_browser(chart, years):
         if st.button("查看命盤", type="primary", key="ziwei_browse_view"):
             mode = "流年" if selected == "流年" else "流月"
             # Apply the selection before the next run creates the query widgets.
-            state["ziwei_browse_request"] = (query, mode)
+            state["browse_request"] = (query, "ziwei", mode)
             st.rerun()
 
 

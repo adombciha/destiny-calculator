@@ -4,7 +4,7 @@ import json
 import sys
 import tempfile
 import unittest
-from datetime import UTC, date, datetime, time
+from datetime import UTC, date, datetime, time, timedelta
 from pathlib import Path
 from unittest.mock import patch
 
@@ -15,7 +15,7 @@ from destiny_calculator import (
     calculate_ziwei,
     get_city,
 )
-from destiny_calculator.bazi import BaziRelation
+from destiny_calculator.bazi import BaziRelation, flow_forecast
 from destiny_calculator.export import export_report_json
 from destiny_calculator.systems import SYSTEM_CATALOG, TIMING_LEVELS
 
@@ -754,6 +754,137 @@ class AppTests(unittest.TestCase):
             app.button(key="ziwei_browse_view").click().run()
         self.assertEqual(app.session_state["report"], report)
         self.assertTrue(any("Ziwei unavailable" in warning.value for warning in app.warning))
+        self.assertFalse(app.exception)
+
+    def open_bazi_browse(self, query=datetime(2026, 12, 20, 12), new_york=False):
+        app = self.new_app()
+        if new_york:
+            app.selectbox(key="city").set_value("手動地點").run()
+            app.text_input(key="place_name").set_value("New York")
+            app.text_input(key="timezone").set_value("America/New_York")
+            app.number_input(key="latitude").set_value(40.7)
+            app.number_input(key="longitude").set_value(-74.0)
+        app.checkbox(key="use_now").uncheck().run()
+        app.date_input(key="query_date").set_value(query.date())
+        app.time_input(key="query_time").set_value(query.time())
+        self.submit(app)
+        app.session_state["bazi_browse_open"] = True
+        app.run()
+        return app
+
+    def view_bazi_year(self, app, year):
+        app.selectbox(key="bazi_browse_year").set_value(year).run()
+        app.button(key="bazi_browse_view").click().run()
+
+    def test_bazi_browse_jumps_to_a_flow_year(self):
+        app = self.open_bazi_browse()
+        original = app.session_state["report"].query
+        years = app.selectbox(key="bazi_browse_year")
+        self.assertEqual(
+            list(years.options),
+            ["2026 丙午", "2027 丁未", "2028 戊申", "2029 己酉", "2030 庚戌", "2031 辛亥"],
+        )
+        self.assertEqual(years.value, "2026 丙午")
+        self.view_bazi_year(app, "2027 丁未")
+        report = app.session_state["report"]
+        flow_year = report.charts["bazi"].flow_year
+        self.assertEqual(flow_year.pillar.gan_zhi, "丁未")
+        self.assertEqual(report.query, flow_year.starts_at)
+        self.assertEqual(report.query.isoformat(), "2027-02-04T09:46:18+08:00")
+        self.assertEqual(report.charts["ziwei"].query_datetime, report.query)
+        self.assertEqual(app.session_state["bazi_browse_anchor"].query_datetime, original)
+        self.assertFalse(app.exception)
+
+    def test_bazi_browse_jumps_to_a_solar_term_month(self):
+        app = self.open_bazi_browse()
+        anchor = app.session_state["bazi_browse_anchor"]
+        app.selectbox(key="bazi_browse_year").set_value("2027 丁未").run()
+        # No run in between: the click has to use the selection made just before it.
+        app.radio(key="bazi_browse_period").set_value("丙午（2027-06-06 起）")
+        app.button(key="bazi_browse_view").click().run()
+        report = app.session_state["report"]
+        flow_month = report.charts["bazi"].flow_month
+        self.assertEqual(flow_month.pillar.gan_zhi, "丙午")
+        self.assertEqual(report.query, flow_month.starts_at)
+        self.assertEqual(report.query.isoformat(), "2027-06-06T05:25:48+08:00")
+        expected = next(
+            month for month in flow_forecast(anchor, (0, 5))["months"]
+            if month.starts_at == flow_month.starts_at
+        )
+        self.assertEqual((flow_month.starts_at, flow_month.ends_at), (expected.starts_at, expected.ends_at))
+        self.assertFalse(app.exception)
+
+    def test_bazi_browse_keeps_the_query_when_the_period_contains_it(self):
+        app = self.open_bazi_browse()
+        original = app.session_state["report"].query
+        app.button(key="bazi_browse_view").click().run()
+        self.assertEqual(app.session_state["report"].query, original)
+        app.radio(key="bazi_browse_period").set_value("庚子（2026-12-07 起）")
+        app.button(key="bazi_browse_view").click().run()
+        self.assertEqual(app.session_state["report"].query, original)
+        self.assertFalse(app.exception)
+
+    def test_bazi_browse_clamps_the_birth_year_to_the_birth_time(self):
+        app = self.open_bazi_browse()
+        app.number_input(key="ziwei_years_before").set_value(200).run()
+        self.view_bazi_year(app, "2000 庚辰")
+        report = app.session_state["report"]
+        self.assertEqual(report.query, report.birth.resolved_datetime)
+        self.assertFalse(app.exception)
+
+    def test_bazi_browse_zero_range_offers_only_the_current_periods(self):
+        app = self.open_bazi_browse()
+        app.number_input(key="ziwei_years_before").set_value(0)
+        app.number_input(key="ziwei_years_after").set_value(0).run()
+        self.assertEqual(list(app.selectbox(key="bazi_browse_year").options), ["2026 丙午"])
+        self.assertEqual(
+            list(app.radio(key="bazi_browse_period").options), ["流年", "庚子（2026-12-07 起）"]
+        )
+        self.assertFalse(app.exception)
+
+    def test_bazi_browse_stops_at_the_last_supported_year(self):
+        app = self.open_bazi_browse(datetime(2099, 12, 31, 12))
+        self.assertEqual(list(app.selectbox(key="bazi_browse_year").options), ["2099 己未"])
+        self.assertFalse(any("2100-" in o for o in app.radio(key="bazi_browse_period").options))
+        self.assertFalse(app.exception)
+
+    def test_bazi_browse_failure_keeps_the_previous_report(self):
+        app = self.open_bazi_browse()
+        report = app.session_state["report"]
+        app.selectbox(key="bazi_browse_year").set_value("2027 丁未").run()
+        with patch("destiny_calculator.calculate_bazi", side_effect=ValueError("BaZi unavailable")):
+            app.button(key="bazi_browse_view").click().run()
+        self.assertEqual(app.session_state["report"], report)
+        self.assertTrue(
+            any("查詢時間未更新" in w.value and "BaZi unavailable" in w.value for w in app.warning)
+        )
+        self.assertFalse(app.exception)
+
+    def test_bazi_browse_works_for_a_new_york_birth(self):
+        app = self.open_bazi_browse(new_york=True)
+        app.selectbox(key="bazi_browse_year").set_value("2027 丁未").run()
+        options = app.radio(key="bazi_browse_period").options
+        app.radio(key="bazi_browse_period").set_value(next(o for o in options if "2027-07-" in o))
+        app.button(key="bazi_browse_view").click().run()
+        report = app.session_state["report"]
+        self.assertEqual(report.query, report.charts["bazi"].flow_month.starts_at)
+        self.assertEqual(report.query.utcoffset(), timedelta(hours=-4))
+        self.assertFalse(app.exception)
+
+    def test_collapsed_bazi_browse_does_not_calculate(self):
+        with patch("destiny_calculator.bazi.flow_forecast", side_effect=AssertionError) as forecast:
+            app = self.submit(self.new_app())
+            app.run()
+        forecast.assert_not_called()
+        self.assertFalse(app.exception)
+
+    def test_back_to_now_resets_bazi_browse(self):
+        app = self.open_bazi_browse()
+        self.view_bazi_year(app, "2027 丁未")
+        app.button(key="bazi_now").click().run()
+        self.assertEqual(
+            app.session_state["bazi_browse_anchor"], app.session_state["report"].charts["bazi"]
+        )
         self.assertFalse(app.exception)
 
     def test_manual_place_requires_explicit_dst_fold(self):
