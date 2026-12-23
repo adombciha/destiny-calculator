@@ -354,6 +354,132 @@ class RunEngineTests(unittest.TestCase):
         outcome, _ = self.run_with("gemini-neon", _done(out=_json(status="ERROR"), err="Not logged in"))
         self.assertTrue(outcome.signed_out)
 
+    def test_stderr_auth_text_does_not_override_a_reported_non_auth_error(self):
+        auth_noise = "Not logged in. Please sign in again."
+        cases = {
+            "codex": ("codex", _codex_failed("Overloaded")),
+            "claude": ("claude-sonnet", _json(is_error=True, result="Overloaded")),
+            "gemini": ("gemini-neon", _json(status="ERROR", error="Overloaded")),
+        }
+        for name, (key, out) in cases.items():
+            with self.subTest(name):
+                outcome, _ = self.run_with(key, _done(rc=1, out=out, err=auth_noise))
+                self.assertFalse(outcome.ok)
+                self.assertFalse(outcome.signed_out, outcome)
+                self.assertIn("請稍後再試", outcome.text)
+                self.assertIn("Overloaded", outcome.detail)
+                self.assertIn(auth_noise, outcome.detail)
+        # Conversely, a refresh-blocked message on stderr does not suppress a reported auth rejection.
+        outcome, _ = self.run_with(
+            "claude-sonnet",
+            _done(rc=1, out=_json(is_error=True, result="Failed to authenticate: OAuth token revoked"),
+                  err="Failed to refresh OAuth token: transient"),
+        )
+        self.assertTrue(outcome.signed_out, outcome)
+
+    def test_session_lost_on_stderr_is_still_detected_when_json_reports_an_error(self):
+        cases = {
+            "codex": ("codex", _codex_failed("request failed"), "Error: no rollout found for thread id s-9"),
+            "claude": ("claude-sonnet", _json(is_error=True, result="request failed"),
+                       "No conversation found with session ID: s-9"),
+        }
+        for name, (key, out, err) in cases.items():
+            with self.subTest(name):
+                outcome, _ = self.run_with(key, _done(rc=1, out=out, err=err), session="s-9")
+                self.assertFalse(outcome.signed_out)
+                self.assertIn("接不上", outcome.text)
+                self.assertIn("重新開始", outcome.text)
+        # Sign-in rejection still takes precedence over a session-lost line on stderr.
+        outcome, _ = self.run_with(
+            "codex",
+            _done(rc=1, out=_codex_failed("unexpected status 401 Unauthorized"),
+                  err="Error: no rollout found for thread id s-9"),
+            session="s-9",
+        )
+        self.assertTrue(outcome.signed_out)
+        self.assertIn("還沒登入", outcome.text)
+
+    def test_non_zero_exit_never_becomes_an_answer_or_incomplete_reply(self):
+        cases = {
+            "codex answer": ("codex", _done(rc=1, out=CODEX_OUT, err="process killed"), False),
+            "claude broken": ("claude-sonnet", _done(rc=1, out=_json(result="好", session_id="s-1"), err="crash"), False),
+            "claude auth stderr": ("claude-sonnet", _done(rc=1, out=_json(result="Claude 的完整回答內容", session_id="s-1"),
+                                                          err="Not logged in"), True),
+            "gemini answer": ("gemini-neon", _done(rc=1, out=_json(status="SUCCESS", response="Gemini 的完整回答內容",
+                                                                   conversation_id="c-1"), err="boom"), False),
+        }
+        for name, (key, result, signed_out) in cases.items():
+            with self.subTest(name):
+                outcome, _ = self.run_with(key, result)
+                self.assertFalse(outcome.ok)
+                self.assertEqual(outcome.signed_out, signed_out)
+                self.assertNotIn("回答不完整", outcome.text)
+                self.assertIn(result.stderr, outcome.detail)
+
+    def test_codex_turn_failed_after_an_answer_discards_the_answer(self):
+        lines = CODEX_OUT.splitlines()
+        failed_401 = "\n".join((*lines[:3], _json(type="turn.failed", error={"message": "unexpected status 401 Unauthorized"})))
+        outcome, _ = self.run_with("codex", _done(rc=0, out=failed_401))
+        self.assertFalse(outcome.ok)
+        self.assertTrue(outcome.signed_out)
+        self.assertIn("unexpected status 401", outcome.detail)
+
+        failed_null = "\n".join((*lines[:3], '{"type":"turn.failed","error":null}'))
+        outcome, _ = self.run_with("codex", _done(rc=0, out=failed_null))
+        self.assertFalse(outcome.ok)
+        self.assertFalse(outcome.signed_out)
+        self.assertNotIn("ChatGPT 的完整回答內容", outcome.text)
+
+        error_then_null = "\n".join((
+            _json(type="error", message="You've hit your usage limit"),
+            '{"type":"turn.failed","error":null}',
+        ))
+        outcome, _ = self.run_with("codex", _done(rc=1, out=error_then_null, err="stderr noise"))
+        self.assertFalse(outcome.signed_out)
+        self.assertIn("You've hit your usage limit", outcome.detail)
+        self.assertIn("stderr noise", outcome.detail)
+
+    def test_codex_item_error_warnings_are_ignored_on_failure(self):
+        warning_item = '{"type":"item.completed","item":{"id":"item_0","type":"error","message":"Please log in for MCP"}}'
+        outcome, _ = self.run_with("codex", _done(rc=1, out=warning_item, err="temporary network error"))
+        self.assertFalse(outcome.ok)
+        self.assertFalse(outcome.signed_out)
+        self.assertIn("temporary network error", outcome.detail)
+
+    def test_empty_reported_errors_and_plain_text_stdout_fall_back_to_stderr(self):
+        for out in (_json(is_error=True, result=""), _json(is_error=True, result="   ")):
+            with self.subTest(claude_empty=out):
+                outcome, _ = self.run_with("claude-sonnet", _done(rc=1, out=out, err="Not logged in"))
+                self.assertTrue(outcome.signed_out)
+        outcome, _ = self.run_with("claude-sonnet", _done(rc=1, out=_json(is_error=True, result=""), err=""))
+        self.assertFalse(outcome.ok)
+        self.assertFalse(outcome.signed_out)
+        self.assertIn('"is_error": true', outcome.detail)
+
+        outcome, _ = self.run_with(
+            "gemini-neon",
+            _done(rc=1, out=_json(status="ERROR", error="Please sign in again"), err="WARNING: unrelated"),
+        )
+        self.assertTrue(outcome.signed_out)
+        self.assertIn("Please sign in again", outcome.detail)
+        self.assertIn("WARNING: unrelated", outcome.detail)
+
+        for key in ("claude-sonnet", "gemini-neon"):
+            with self.subTest(plain_text=key):
+                outcome, _ = self.run_with(key, _done(rc=1, out="not json at all", err="Not logged in"))
+                self.assertTrue(outcome.signed_out)
+                self.assertNotIn("Expecting value", outcome.detail)
+
+    def test_login_word_boundary_matches_commands_but_not_identifiers(self):
+        for message in ("/login required", "Run codex login first", "Please log in", "unexpected status 401 Unauthorized"):
+            with self.subTest(signed_out=message):
+                outcome, _ = self.run_with("codex", _done(rc=1, err=message))
+                self.assertTrue(outcome.signed_out, message)
+        for message in ("codex_login::auth: timeout", "cataloging failed", "relogin_helper crashed"):
+            with self.subTest(not_signed_out=message):
+                outcome, _ = self.run_with("codex", _done(rc=1, err=message))
+                self.assertFalse(outcome.signed_out, message)
+
     def test_claude_error_flag_is_not_an_answer(self):
         outcome, _ = self.run_with("claude-sonnet", _done(out=_json(is_error=True, result="Credit balance is too low")))
         self.assertFalse(outcome.ok)
