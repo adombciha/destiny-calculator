@@ -2,7 +2,7 @@ import importlib.util
 import json
 import unittest
 from dataclasses import replace
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 
 from destiny_calculator import (
@@ -424,6 +424,98 @@ class FlowMonthTests(unittest.TestCase):
         report = _report(with_ziwei=False)
         brief = json.loads(build_brief(*report, "流年"))
         self.assertEqual(list(brief["今年流月"]), ["八字"])
+
+
+class FlowMonthAccuracyTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.birth = BirthData(datetime(2000, 8, 16, 4), get_city("臺北"), "female")
+
+    @staticmethod
+    def _noon_after(day: str, days: int) -> datetime:
+        return datetime.fromisoformat(day) + timedelta(days=days, hours=12)
+
+    def test_each_bazi_month_matches_a_query_made_inside_it(self):
+        months = _flow_brief(self.birth, datetime(2026, 7, 1, 12), ("bazi",))["今年流月"]["八字"]
+        for month in months:
+            with self.subTest(month=month["起"]):
+                inside = _flow_brief(self.birth, self._noon_after(month["起"], 10), ("bazi",))
+                self.assertEqual(month, inside["八字"]["流月"])
+
+    def test_each_ziwei_month_matches_a_query_made_inside_it(self):
+        # 2023 has a leap month, so both halves are checked as well.
+        months = _flow_brief(self.birth, datetime(2023, 4, 10, 12), ("ziwei",))["今年流月"]["紫微斗數"]
+        for month in months:
+            with self.subTest(month=month["月"]):
+                chart = calculate_ziwei(self.birth, self._noon_after(month["起"], 5))
+                flow = chart.flow_month
+                self.assertEqual(month["干支"], flow.gan_zhi)
+                self.assertEqual(month["四化"], list(flow.mutagens))
+                self.assertEqual(month["命宮"], chart.palaces[flow.palace_names.index("命宮")].name)
+                self.assertEqual(month["起"], flow.starts_at.date().isoformat())
+                self.assertEqual(month["迄"], flow.ends_at.date().isoformat())
+
+    def test_each_system_changes_year_at_its_own_boundary(self):
+        # 立春 2027 falls mid-morning on 02-04 in Taipei; lunar new year is 02-06.
+        cases = (
+            (datetime(2027, 2, 4, 9), "2026-02-04", "2026-02-17"),
+            (datetime(2027, 2, 5, 12), "2027-02-04", "2026-02-17"),
+            (datetime(2027, 2, 6, 0), "2027-02-04", "2027-02-06"),
+        )
+        for local_query, bazi_start, ziwei_start in cases:
+            with self.subTest(query=local_query.isoformat()):
+                months = _flow_brief(self.birth, local_query)["今年流月"]
+                self.assertEqual(months["八字"][0]["起"], bazi_start)
+                self.assertEqual(months["紫微斗數"][0]["起"], ziwei_start)
+                self.assertEqual(len(months["八字"]), 12)
+
+    def test_daylight_saving_zones_keep_whole_years(self):
+        for zone, latitude, longitude in (
+            ("America/New_York", 40.7, -74.0),
+            ("Australia/Sydney", -33.9, 151.2),
+            ("America/Santiago", -33.4, -70.7),
+        ):
+            birth = BirthData(
+                datetime(2000, 8, 16, 4), BirthPlace("測試地", latitude, longitude, zone), "female"
+            )
+            for local_query in (datetime(2026, 1, 2, 12), datetime(2026, 7, 1, 12)):
+                with self.subTest(zone=zone, query=local_query.isoformat()):
+                    brief = _flow_brief(birth, local_query)
+                    bazi = brief["今年流月"]["八字"]
+                    self.assertEqual(len(bazi), 12)
+                    self.assertEqual(bazi[0]["起"], brief["八字"]["流年"]["起"])
+                    self.assertEqual(bazi[-1]["迄"], brief["八字"]["流年"]["迄"])
+                    ziwei = brief["今年流月"]["紫微斗數"]
+                    self.assertIn(len(ziwei), (12, 14))
+                    self.assertEqual(ziwei[0]["月"], "正月")
+                    self.assertEqual(ziwei[-1]["月"], "臘月")
+                    for months in (bazi, ziwei):
+                        for previous, following in zip(months, months[1:]):
+                            self.assertEqual(previous["迄"], following["起"])
+
+    def test_birth_in_second_half_of_leap_month_skips_the_first_half(self):
+        birth = BirthData(datetime(2023, 4, 10, 12), get_city("臺北"), "female")
+        months = _flow_brief(birth, datetime(2023, 5, 1, 12), ("ziwei",))["今年流月"]["紫微斗數"]
+        self.assertEqual(months[0]["月"], "閏二月（後半）")
+        self.assertEqual(months[0]["起"], "2023-04-06")
+        self.assertEqual(months[-1]["月"], "臘月")
+
+    def test_current_periods_are_unchanged_by_the_wider_range(self):
+        report = _report()
+        flow = json.loads(build_brief(*report, "流年"))
+        overall = json.loads(build_brief(*report, "整體"))
+        self.assertEqual(flow["八字"], overall["八字"])
+        self.assertEqual(flow["紫微斗數"], overall["紫微斗數"])
+
+    def test_focus_palaces_survive_when_dropping_flow_months_is_enough(self):
+        report = _report()
+        full = build_brief(*report, "流年")
+        without_years = build_brief(*report, "流年", limit=len(full) - 1)
+        brief = json.loads(build_brief(*report, "流年", limit=len(without_years) - 1))
+        self.assertEqual(brief["因長度省略"], ["未來流年", "今年流月"])
+        self.assertNotIn("今年流月", brief)
+        self.assertIn("重點宮位", brief)
+        self.assertNotIn("仍超過長度上限", brief)
 
 
 if __name__ == "__main__":
