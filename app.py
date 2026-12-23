@@ -111,13 +111,14 @@ def calculate_results(birth, query, *, natal_charts=None):
     return charts, errors
 
 
-def _reset_ziwei_browse(chart):
-    st.session_state["ziwei_browse_anchor"] = chart
-    st.session_state.pop("ziwei_browse_year", None)
-    st.session_state.pop("ziwei_browse_period", None)
+def _reset_browse(charts):
+    for name in ("ziwei", "bazi"):
+        st.session_state[name + "_browse_anchor"] = charts.get(name)
+        st.session_state.pop(name + "_browse_year", None)
+        st.session_state.pop(name + "_browse_period", None)
 
 
-def _move_query(target=None, *, ziwei_mode=None):
+def _move_query(target=None, *, required=None, ziwei_mode=None):
     """Move the stored report to target (None means now); a failed move keeps it as it was."""
     report = st.session_state["report"]
     try:
@@ -126,7 +127,7 @@ def _move_query(target=None, *, ziwei_mode=None):
             report.birth.resolve_query_time() if target is None else target,
             calculate_results,
             labels=SYSTEMS,
-            required="ziwei" if ziwei_mode is not None else None,
+            required=required,
         )
     except ValueError as error:
         st.session_state["navigation_error"] = str(error)
@@ -138,7 +139,7 @@ def _move_query(target=None, *, ziwei_mode=None):
     st.session_state["query_fold"] = "第二次" if query.fold else "第一次"
     st.session_state["use_now"] = target is None
     if target is None:
-        _reset_ziwei_browse(report.charts.get("ziwei"))
+        _reset_browse(report.charts)
     if ziwei_mode is not None:
         st.session_state["ziwei_mode"] = ziwei_mode
     st.session_state.pop("navigation_error", None)
@@ -315,12 +316,12 @@ def _submit_birth():
         charts, errors = calculate_results(birth, query)
         state["report"] = Report(birth, query, charts, errors)
         state["ai_topic_choice"] = state.ai_topic if state.ai_topic in TOPICS else DEFAULT_TOPIC
-        _reset_ziwei_browse(charts.get("ziwei"))
+        _reset_browse(charts)
         state.pop("navigation_error", None)
         state.pop("input_error", None)
     except ValueError as error:
         state.pop("report", None)
-        _reset_ziwei_browse(None)
+        _reset_browse({})
         state.pop("navigation_error", None)
         message = (
             "地點設定無效：" + str(error)
@@ -502,10 +503,10 @@ def main():
     st.set_page_config(page_title="命盤計算器", layout="wide", initial_sidebar_state="auto")
     inject_theme()
 
-    browse_request = st.session_state.pop("ziwei_browse_request", None)
+    browse_request = st.session_state.pop("browse_request", None)
     if browse_request is not None:
-        query, mode = browse_request
-        _move_query(query, ziwei_mode=mode)
+        query, system_name, mode = browse_request
+        _move_query(query, required=system_name, ziwei_mode=mode)
 
     if "report" not in st.session_state:
         render_masthead(
