@@ -30,6 +30,16 @@ def _json(**fields):
     return json.dumps(fields)
 
 
+def _codex_failed(message):
+    """stdout of a failed `codex exec --json`, in the shape codex 0.164.0 printed."""
+    return "\n".join((
+        _json(type="thread.started", thread_id="t-1"),
+        _json(type="turn.started"),
+        _json(type="error", message=message),
+        _json(type="turn.failed", error={"message": message}),
+    ))
+
+
 CODEX_OUT = "\n".join((
     '{"type":"thread.started","thread_id":"t-1"}',
     '{"type":"item.completed","item":{"id":"item_0","type":"error","message":"Ignoring malformed agent role"}}',
@@ -288,6 +298,61 @@ class RunEngineTests(unittest.TestCase):
                 self.assertTrue(outcome.signed_out)
                 self.assertIn("還沒登入", outcome.text)
                 self.assertNotIn("重新開始", outcome.text)
+
+    def test_a_rejected_sign_in_is_recognised_despite_stderr_warnings(self):
+        warning = "WARNING: proceeding, even though we could not create PATH aliases"
+        cases = {
+            "codex used token": ("codex", _done(rc=1, err=warning, out=_codex_failed(
+                "Your access token could not be refreshed because your refresh token was already used. "
+                "Please log out and sign in again."))),
+            "codex 401": ("codex", _done(rc=1, err=warning, out=_codex_failed(
+                "unexpected status 401 Unauthorized: Your authentication token has been invalidated. "
+                "Please try signing in again., url: https://example.test/v1/responses"))),
+            "claude": ("claude-sonnet", _done(rc=1, err="Warning: something unrelated", out=_json(
+                is_error=True, result="Failed to authenticate. API Error: 401 OAuth token has expired."))),
+        }
+        for name, (key, result) in cases.items():
+            with self.subTest(name):
+                outcome, _ = self.run_with(key, result)
+                self.assertTrue(outcome.signed_out, outcome)
+                self.assertIn("還沒登入", outcome.text)
+
+    def test_a_temporary_codex_refresh_failure_does_not_count_as_signed_out(self):
+        log = ("2026-12-23T16:02:52.548742Z ERROR codex_login::auth::manager: "
+               "Failed to refresh token status=503 Service Unavailable")
+        cases = {"reported": _codex_failed("Failed to refresh token: 503 Service Unavailable"), "stderr only": ""}
+        for name, out in cases.items():
+            with self.subTest(name):
+                outcome, _ = self.run_with("codex", _done(rc=1, out=out, err=log))
+                self.assertFalse(outcome.signed_out, outcome)
+                self.assertIn("請稍後再試", outcome.text)
+
+    def test_the_reported_reason_is_in_the_details_with_the_stderr_log(self):
+        limit = "You’ve hit your usage limit. Try again later."
+        log = [f"ERROR rmcp::transport::worker: line {n}" for n in range(8)]
+        outcome, _ = self.run_with("codex", _done(rc=1, out=_codex_failed(limit), err="\n".join(log)))
+        self.assertIn(limit, outcome.detail)
+        self.assertIn(log[-1], outcome.detail)
+        self.assertFalse(outcome.signed_out)
+
+    def test_codex_reconnect_notices_before_an_answer_do_not_hide_it(self):
+        notice = _json(type="error", message="Reconnecting... 1/5 (unexpected status 401 Unauthorized)")
+        lines = CODEX_OUT.splitlines()
+        outcome, _ = self.run_with("codex", _done(out="\n".join((lines[0], notice, *lines[1:]))))
+        self.assertEqual(outcome, ai_ask.Result(True, "ChatGPT 的完整回答內容", session="t-1"))
+
+    def test_odd_failure_shapes_fall_back_to_stderr(self):
+        for key, out in (("codex", '{"type":"turn.failed","error":null}'),
+                         ("codex", '{"type":"turn.failed"}'),
+                         ("codex", '{"type":"error","message":null}'),
+                         ("gemini-neon", _json(status="ERROR"))):
+            with self.subTest(out):
+                outcome, _ = self.run_with(key, _done(rc=1, out=out, err="boom"))
+                self.assertIn("boom", outcome.detail)
+                self.assertFalse(outcome.signed_out)
+        # A bare status is not a reason: stderr is still judged.
+        outcome, _ = self.run_with("gemini-neon", _done(out=_json(status="ERROR"), err="Not logged in"))
+        self.assertTrue(outcome.signed_out)
 
     def test_claude_error_flag_is_not_an_answer(self):
         outcome, _ = self.run_with("claude-sonnet", _done(out=_json(is_error=True, result="Credit balance is too low")))
