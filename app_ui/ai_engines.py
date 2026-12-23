@@ -145,9 +145,11 @@ def compose_follow_up(question: str, what: str = "", brief: str = "") -> str:
 # ---- Asking ----
 
 # A missing, expired or revoked sign-in. Claude's messages: https://code.claude.com/docs/en/errors
-# A bare 401 is not matched: it can turn up in ids and counts.
-_NOT_SIGNED_IN = re.compile(r"not (signed|logged) in|log ?in|failed to authenticate|oauth (access )?token"
-                            r"|API Error: 401|sign in again", re.IGNORECASE)
+# "unexpected status 401" is Codex's wording for a rejected request (codex 0.164.0 against a local
+# stub, 2026-12-24). A bare 401 is not matched: it can turn up in ids and counts. The \b keeps
+# the module name codex_login in a log line from matching.
+_NOT_SIGNED_IN = re.compile(r"not (signed|logged) in|\blog ?in|failed to authenticate|oauth (access )?token"
+                            r"|API Error: 401|unexpected status 401|sign in again", re.IGNORECASE)
 # Another process holds the refresh, or the disk is full: the sign-in was not turned down (same page).
 _REFRESH_BLOCKED = re.compile(r"failed to refresh oauth token", re.IGNORECASE)
 _TAG = re.compile(r"<[^>]*>")
@@ -173,9 +175,12 @@ def command(engine: Engine, prompt: str, session: str = "") -> tuple[list[str], 
 
 
 def parse_output(tool: str, stdout: str) -> tuple[str, str]:
-    """(answer, conversation id) from a CLI's JSON output; ValueError when it holds no answer."""
+    """(answer, conversation id) from a CLI's JSON output.
+
+    ValueError when the CLI reports a failure; its text is the CLI's own error and may be empty.
+    """
     if tool == "codex":
-        session, answer = "", ""
+        session, answer, failure = "", "", ""
         for line in stdout.splitlines():
             try:
                 event = json.loads(line)
@@ -185,9 +190,18 @@ def parse_output(tool: str, stdout: str) -> tuple[str, str]:
                 continue
             if event.get("type") == "thread.started":
                 session = _text(event.get("thread_id"))
+            # A top-level error can be a reconnect notice with an answer still to come.
+            if event.get("type") == "error":
+                failure = _text(event.get("message")) or failure
+            if event.get("type") == "turn.failed":
+                error = event.get("error")
+                failure = (_text(error.get("message")) if isinstance(error, dict) else "") or failure
+                answer = ""
             item = event.get("item")
             if event.get("type") == "item.completed" and isinstance(item, dict) and item.get("type") == "agent_message":
                 answer = _text(item.get("text"))
+        if failure and not answer:
+            raise ValueError(failure)
         return answer, session
     data = json.loads(stdout)
     if not isinstance(data, dict):
@@ -197,7 +211,7 @@ def parse_output(tool: str, stdout: str) -> tuple[str, str]:
             raise ValueError(_text(data.get("result")))
         return _text(data.get("result")), _text(data.get("session_id"))
     if data.get("status") != "SUCCESS":
-        raise ValueError(_text(data.get("error")) or str(data.get("status")))
+        raise ValueError(_text(data.get("error")))
     return _text(data.get("response")), _text(data.get("conversation_id"))
 
 
@@ -234,18 +248,24 @@ def run_engine(key: str, prompt: str, *, session: str = "", history: tuple[tuple
 
 def _result(engine: Engine, done: subprocess.CompletedProcess, session: str) -> Result:
     """Only a conversation the CLI no longer has asks for a restart; any other failure keeps it for a retry."""
-    detail = f"代碼 {done.returncode}\n" + _tail(done.stderr or done.stdout)
+    answer = new_session = reported = ""
+    try:
+        answer, new_session = parse_output(engine.tool, done.stdout)
+    except json.JSONDecodeError:  # plain text: the raw output below says what happened
+        pass
+    except ValueError as error:
+        reported = _tail(str(error))
+    answer = answer.strip()
     if done.returncode == 0:
-        try:
-            answer, new_session = parse_output(engine.tool, done.stdout)
-        except ValueError as error:
-            answer, new_session, detail = "", "", f"{detail}\n{error}"
-        answer = answer.strip()
         if answer and not looks_broken(answer):
             return Result(True, answer, session=new_session or session)
         if answer:
             return Result(False, "這次的回答不完整，請再送一次。", f"原始回答：{answer}")
-    if _NOT_SIGNED_IN.search(detail) and not _REFRESH_BLOCKED.search(detail):
+    # Once the CLI has reported its own error, stderr is only log noise: shown, not judged.
+    reason = reported or _tail(done.stderr or done.stdout)
+    log = _tail(done.stderr) if reported else ""
+    detail = "\n".join(part for part in (f"代碼 {done.returncode}", reason, log) if part)
+    if _NOT_SIGNED_IN.search(reason) and not _REFRESH_BLOCKED.search(reason):
         return Result(False, f"「{engine.label}」還沒登入，或登入已經失效，請先在「AI 帳號登入」登入。", detail,
                       signed_out=True)
     if session and _SESSION_LOST.search(detail):
