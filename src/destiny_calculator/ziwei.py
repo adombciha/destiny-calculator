@@ -17,10 +17,11 @@ from izthon.util import time_to_index
 
 from . import time_utils
 from .calendar_rules import (
-    LAST_YEAR, LunarDate, hour_branch_index, local_midnight, lunar_to_solar, roll_late_zi,
-    shift_local_years, solar_to_lunar,
+    LAST_YEAR, LunarDate, hour_branch_index, local_midnight, lunar_new_year, lunar_to_solar,
+    roll_late_zi, shift_local_years, solar_to_lunar,
 )
 from .models import BirthData
+from .timing import TimingPeriod
 
 TRADITIONAL = str.maketrans({"闰": "閏", "腊": "臘"})
 BRANCHES = "子丑寅卯辰巳午未申酉戌亥"
@@ -320,6 +321,31 @@ def flow_forecast(
         "years": annual,
         "months": monthly,
     }
+
+
+def decadal_timing(chart: ZiweiChart) -> tuple[TimingPeriod, ...]:
+    """Convert 大限 into shared timeline periods.
+
+    Nominal age advances at Lunar New Year; there is no period before the first 大限 (童限).
+    """
+    birth_year = solar_to_lunar(chart.birth.local_datetime.date()).lunar_year
+    zone = chart.birth.resolved_datetime.tzinfo
+    periods = []
+    for palace in sorted(chart.palaces, key=lambda p: p.decadal_age_range):
+        first, last = palace.decadal_age_range
+        start_year = birth_year + first - 1
+        if start_year > LAST_YEAR:
+            break
+        periods.append(
+            TimingPeriod(
+                "ziwei",
+                1,
+                f"{palace.gan_zhi} · {palace.name}",
+                local_midnight(lunar_new_year(start_year), zone),
+                local_midnight(lunar_new_year(birth_year + last), zone),
+            )
+        )
+    return tuple(periods)
 
 
 def calculate_ziwei(

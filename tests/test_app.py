@@ -34,6 +34,7 @@ if HAS_UI:
     from app_ui.ai_engines import Result
     from app_ui.classic import bazi_relation_sections, format_bazi_relation
     from app_ui.report import Report, adjacent_month_query, day_query
+    from app_ui.theme import TIMELINE_PALETTE
 
 
 @unittest.skipUnless(HAS_UI, "Install the ui extra to run interface tests.")
@@ -1272,4 +1273,45 @@ class AppTests(unittest.TestCase):
         app.radio(key="jyotish_division").set_value("D10 十分盤").run()
         self.assertFalse(app.exception)
         self.assertTrue(any("&lt;測試&gt;" in block.value for block in app.html))
+
+    def _submit_at_fixed_query(self, *, birth_date=None, query_date=date(2026, 12, 24), query_time=time(12, 0)):
+        app = self.new_app()
+        if birth_date is not None:
+            app.date_input(key="birth_date").set_value(birth_date)
+        app.checkbox(key="use_now").uncheck().run()
+        app.date_input(key="query_date").set_value(query_date)
+        app.time_input(key="query_time").set_value(query_time)
+        return self.submit(app)
+
+    def test_timeline_lists_bazi_luck_and_ziwei_limit(self):
+        app = self._submit_at_fixed_query()
+        self.assertFalse(app.exception)
+        timeline_tab = next(tab for tab in app.tabs if tab.label == "運限時間軸")
+        df = timeline_tab.dataframe[0].value
+        rows = set(zip(df["運限"], df["區段"]))
+        self.assertIn(("八字大運", "辛巳"), rows)
+        self.assertIn(("紫微大限", "庚辰 · 夫妻"), rows)
+
+    def test_timeline_omits_both_rows_before_the_first_period(self):
+        app = self._submit_at_fixed_query(birth_date=date(2026, 12, 1))
+        self.assertFalse(app.exception)
+        timeline_tab = next(tab for tab in app.tabs if tab.label == "運限時間軸")
+        df = timeline_tab.dataframe[0].value
+        lanes = set(df["運限"])
+        self.assertNotIn("八字大運", lanes)
+        self.assertNotIn("紫微大限", lanes)
+
+    def test_timeline_keeps_other_rows_when_ziwei_fails(self):
+        with patch("destiny_calculator.calculate_ziwei", side_effect=ValueError("ziwei down")):
+            app = self._submit_at_fixed_query()
+        self.assertFalse(app.exception)
+        timeline_tab = next(tab for tab in app.tabs if tab.label == "運限時間軸")
+        df = timeline_tab.dataframe[0].value
+        lanes = set(df["運限"])
+        self.assertIn("八字大運", lanes)
+        self.assertNotIn("紫微大限", lanes)
+
+    def test_timeline_palette_has_one_colour_per_row(self):
+        self.assertEqual(len(TIMELINE_PALETTE), len(set(TIMELINE_PALETTE)))
+        self.assertGreaterEqual(len(TIMELINE_PALETTE), len(TIMING_LEVELS))
 

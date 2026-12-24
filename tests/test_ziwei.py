@@ -20,9 +20,10 @@ from destiny_calculator import (
     export_report_json,
     get_city,
     render_ziwei_svg,
+    timing_window,
 )
 from destiny_calculator import calendar_rules, ziwei
-from destiny_calculator.ziwei import _browse_months, _browse_years
+from destiny_calculator.ziwei import _browse_months, _browse_years, decadal_timing
 
 
 class ZiweiTests(unittest.TestCase):
@@ -492,6 +493,63 @@ class ZiweiTests(unittest.TestCase):
                 self.assertEqual(len(row), 12)
                 self.assertTrue(all(type(value) is int and 0 <= value <= 7 for value in row))
         self.assertIn("MIT License", BRIGHTNESS_DATA["license"])
+
+    def test_decadal_timing_reference(self):
+        chart = calculate_ziwei(self.birth, datetime(2023, 8, 19, 3, 12))
+        periods = decadal_timing(chart)
+        self.assertEqual(len(periods), 10)
+        for p in periods:
+            self.assertEqual((p.method, p.level), ("ziwei", 1))
+        self.assertEqual(periods[0].label, "壬午 · 命宮")
+        self.assertEqual(periods[0].starts_at.isoformat(), "2002-02-12T00:00:00+08:00")
+        self.assertEqual(periods[0].ends_at.isoformat(), "2012-01-23T00:00:00+08:00")
+        self.assertEqual(periods[2].label, "庚辰 · 夫妻")
+        self.assertEqual(periods[2].starts_at.date(), date(2022, 2, 1))
+        self.assertEqual(periods[2].ends_at.date(), date(2032, 2, 11))
+        self.assertEqual(periods[-1].label, "乙酉 · 田宅")
+        self.assertEqual(periods[-1].starts_at.date(), date(2092, 2, 7))
+        self.assertEqual(periods[-1].ends_at.date(), date(2102, 2, 17))
+
+    def test_decadal_timing_agrees_with_current_luck_at_boundaries(self):
+        places = (
+            self.taipei,
+            BirthPlace("New York", 40.7, -74.0, "America/New_York"),
+            BirthPlace("São Paulo", -23.55, -46.63, "America/Sao_Paulo"),
+        )
+        for place in places:
+            with self.subTest(place=place.name):
+                birth = BirthData(datetime(2000, 8, 16, 4), place, "female")
+                zone = birth.resolved_datetime.tzinfo
+                chart = calculate_ziwei(birth, birth.local_datetime)
+                periods = decadal_timing(chart)
+                self.assertTrue(periods)
+                for prev, nxt in zip(periods, periods[1:]):
+                    self.assertEqual(prev.ends_at.astimezone(UTC), nxt.starts_at.astimezone(UTC))
+                for p in periods:
+                    lunar = calendar_rules.lunar_date(p.starts_at.date())
+                    self.assertEqual((lunar.month, lunar.day, lunar.is_leap), (1, 1, False))
+                for p in periods[:4]:
+                    before = (p.starts_at.astimezone(UTC) - timedelta(seconds=1)).astimezone(zone)
+                    for probe in (before, p.starts_at):
+                        probe_chart = calculate_ziwei(birth, probe.replace(tzinfo=None), fold=probe.fold)
+                        window = timing_window(periods, probe_chart.query_datetime, (0, 5))
+                        if probe_chart.is_childhood:
+                            self.assertEqual(window.current, ())
+                        else:
+                            self.assertEqual(len(window.current), 1)
+                            expected_label = (
+                                f"{probe_chart.current_luck.gan_zhi} · "
+                                f"{probe_chart.palaces[probe_chart.current_luck.index].name}"
+                            )
+                            self.assertEqual(window.current[0].label, expected_label)
+
+    def test_decadal_timing_starts_at_first_valid_instant_when_midnight_is_skipped(self):
+        # São Paulo has no skipped midnight on Lunar New Year in 1901-2100, so use Buenos Aires here.
+        place = BirthPlace("Buenos Aires", -34.6, -58.38, "America/Argentina/Buenos_Aires")
+        birth = BirthData(datetime(1972, 6, 15, 12, 0), place, "female")
+        chart = calculate_ziwei(birth, birth.local_datetime)
+        periods = decadal_timing(chart)
+        self.assertEqual(periods[0].starts_at.isoformat(), "1974-01-23T01:00:00-02:00")
 
 
 def _lunar_python_word(year):

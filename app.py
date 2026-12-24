@@ -27,7 +27,13 @@ from app_ui.theme import (
 )
 from destiny_calculator.ai_brief import DEFAULT_TOPIC, TOPICS
 from destiny_calculator import western_timing
-from destiny_calculator.systems import PART_LABELS, SYSTEM_CATALOG, TIMING_LEVELS, system_status
+from destiny_calculator.systems import (
+    PART_LABELS,
+    SYSTEM_CATALOG,
+    TIMING_LEVELS,
+    system_status,
+    timeline_periods,
+)
 from destiny_calculator import (
     AmbiguousTimeError,
     BirthData,
@@ -640,8 +646,7 @@ def main():
                         st.warning(f"{spec.label}無法計算。原因：{statuses[spec.name].error or '請重新排盤。'}")
     with tabs[-2]:
         periods = tuple(
-            p for spec in SYSTEM_SPECS
-            if SYSTEM_CATALOG[spec.name].has_periods and spec.name in charts for p in charts[spec.name].periods
+            p for spec in SYSTEM_SPECS if spec.name in charts for p in timeline_periods(charts[spec.name])
         )
         _timeline(birth, query, flow_years, periods + timing.periods if timing else periods)
     with tabs[-1]:

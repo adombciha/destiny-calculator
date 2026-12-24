@@ -663,6 +663,17 @@ for day, expected in cases:
                     calendar_rules.lunar_year_gan_zhi(year + 60),
                 )
 
+    def test_lunar_new_year_matches_both_engines_and_goes_past_2100(self):
+        self.assertEqual(calendar_rules.lunar_new_year(2025), date(2025, 1, 29))
+        self.assertEqual(calendar_rules.lunar_new_year(2102), date(2102, 2, 17))
+        for year in (1901, 1933, 1954, 1956, 2000, 2025, 2033, 2060, 2099, 2100):
+            with self.subTest(year=year):
+                iz = calendar_rules.lunar_to_solar(f"{year}-1-1", False)
+                self.assertEqual(
+                    calendar_rules.lunar_new_year(year),
+                    date(iz.solar_year, iz.solar_month, iz.solar_day),
+                )
+
 
 if __name__ == "__main__":
     unittest.main()

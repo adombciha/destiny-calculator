@@ -29,6 +29,8 @@ TIMELINE_PALETTE = (
     "#A33220",  # Cinnabar vermilion
     "#4E7255",  # Moss green
     "#3B6E68",  # Pine teal
+    "#B25C7A",  # Madder rose
+    "#8A8D2B",  # Olive gold
 )
 ACCENT_CINNABAR = FOLIO_COLORS["accent"]
 

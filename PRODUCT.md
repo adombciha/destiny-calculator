@@ -27,7 +27,7 @@ web
 - **Runtime environment:** Localhost Streamlit app (`127.0.0.1:8501`, Streamlit 1.66.1, Python 3.15) running in a desktop browser (`layout="wide"`).
 - **Workflow rituals (assumed):**
   1. Enter or edit birth data (or try the pre-filled public sample) and select "now" or a specific query timestamp.
-  2. Spend primary reading time on **紫微斗數** (toggling 本命／大限／流年／流月 layers, checking 四化, browsing lunar months/years), **八字** (reading Four Pillars, current 大運, solar-term flow year/month, and 合沖刑害 relations), and **運限時間軸** (comparing overlapping timing periods across Western, Jyotish, Qizheng, and Heluo on a shared date axis).
+  2. Spend primary reading time on **紫微斗數** (toggling 本命／大限／流年／流月 layers, checking 四化, browsing lunar months/years), **八字** (reading Four Pillars, current 大運, solar-term flow year/month, and 合沖刑害 relations), and **運限時間軸** (comparing overlapping timing periods across BaZi, Ziwei, Western, Jyotish, Qizheng, and Heluo on a shared date axis).
   3. Inspect secondary traditions (西洋占星, 印度占星, 七政四餘, 河洛理數, and 生日系統) and download SVG plates or single/combined JSON reports for external notes or reference.
 - **Physical scene (assumed):** Quiet home desk or study room under warm indoor or natural daylight, reading dense Traditional Chinese tabular/diagrammatic charts for 10–40 minutes at a stretch — favoring high-contrast, glare-free surfaces that harmonize with the warm-paper SVG plates (`#F8F6F0`).
 
