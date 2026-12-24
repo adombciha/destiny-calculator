@@ -1311,6 +1311,35 @@ class AppTests(unittest.TestCase):
         self.assertIn("八字大運", lanes)
         self.assertNotIn("紫微大限", lanes)
 
+    def test_timeline_day_jump_moves_the_ziwei_limit_on_lunar_new_year(self):
+        app = self._submit_at_fixed_query()
+        self.assertTrue(any("紫微大限" in block.value for block in app.html))
+        for day, expected in ((date(2032, 2, 10), "庚辰 · 夫妻"), (date(2032, 2, 11), "己卯 · 子女")):
+            with self.subTest(day=day):
+                query = app.session_state["report"].query
+                app.date_input(key=f"timing_day_{query.date().isoformat()}").set_value(day)
+                next(b for b in app.button if b.label == "查看當日運限").click().run()
+                self.assertFalse(app.exception)
+                timeline_tab = next(tab for tab in app.tabs if tab.label == "運限時間軸")
+                df = timeline_tab.dataframe[0].value
+                self.assertEqual(list(df[df["運限"] == "紫微大限"]["區段"]), [expected])
+
+    def test_timeline_full_range_lists_the_first_limit_before_it_starts(self):
+        app = self._submit_at_fixed_query(birth_date=date(2026, 12, 1))
+        timeline_tab = next(tab for tab in app.tabs if tab.label == "運限時間軸")
+        current, full_range = (frame.value for frame in timeline_tab.dataframe[:2])
+        self.assertNotIn("紫微大限", set(current["運限"]))
+        self.assertIn("紫微大限", set(full_range["運限"]))
+
+    def test_timeline_keeps_the_ziwei_row_when_bazi_fails(self):
+        with patch("destiny_calculator.calculate_bazi", side_effect=ValueError("bazi down")):
+            app = self._submit_at_fixed_query()
+        self.assertFalse(app.exception)
+        timeline_tab = next(tab for tab in app.tabs if tab.label == "運限時間軸")
+        lanes = set(timeline_tab.dataframe[0].value["運限"])
+        self.assertIn("紫微大限", lanes)
+        self.assertNotIn("八字大運", lanes)
+
     def test_timeline_palette_has_one_colour_per_row(self):
         self.assertEqual(len(TIMELINE_PALETTE), len(set(TIMELINE_PALETTE)))
         self.assertGreaterEqual(len(TIMELINE_PALETTE), len(TIMING_LEVELS))

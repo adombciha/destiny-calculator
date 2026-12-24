@@ -543,6 +543,32 @@ class ZiweiTests(unittest.TestCase):
                             )
                             self.assertEqual(window.current[0].label, expected_label)
 
+    def test_decadal_timing_counts_ages_from_the_lunar_birth_year(self):
+        # Born in January, and in the late zi hour of 除夕: the civil year is not what counts.
+        for born in (datetime(2000, 1, 15, 4), datetime(2000, 2, 4, 23, 30)):
+            with self.subTest(born=born):
+                birth = BirthData(born, self.taipei, "female")
+                periods = decadal_timing(calculate_ziwei(birth, birth.local_datetime))
+                self.assertTrue(periods)
+                for period in periods[:3]:
+                    for probe in (period.starts_at, period.ends_at - timedelta(days=1)):
+                        chart = calculate_ziwei(birth, probe.replace(tzinfo=None))
+                        self.assertFalse(chart.is_childhood)
+                        luck = chart.current_luck
+                        self.assertEqual(
+                            period.label, f"{luck.gan_zhi} · {chart.palaces[luck.index].name}"
+                        )
+
+    def test_decadal_timing_keeps_only_limits_starting_by_the_last_supported_year(self):
+        for born, starts in (
+            (datetime(2095, 3, 1), [date(2099, 1, 21)]),
+            (datetime(2099, 12, 31, 12), []),
+        ):
+            with self.subTest(born=born):
+                birth = BirthData(born, self.taipei, "female")
+                periods = decadal_timing(calculate_ziwei(birth, birth.local_datetime))
+                self.assertEqual([period.starts_at.date() for period in periods], starts)
+
     def test_decadal_timing_starts_at_first_valid_instant_when_midnight_is_skipped(self):
         # São Paulo has no skipped midnight on Lunar New Year in 1901-2100, so use Buenos Aires here.
         place = BirthPlace("Buenos Aires", -34.6, -58.38, "America/Argentina/Buenos_Aires")
