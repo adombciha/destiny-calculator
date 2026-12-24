@@ -9,9 +9,10 @@ from typing import Literal
 
 import streamlit as st
 
-from app_ui import ai_ask, birthday, classic
+from app_ui import ai_ask, birthday, classic, load_report
 from app_ui.classic import RenderContext, timing_label, timing_panel, timing_stamp
 from app_ui.classic import format_time as _format
+from app_ui.load_report import FOLDS
 from app_ui.report import Report, adjacent_month_query, day_query, move_query
 from app_ui.theme import (
     ACCENT_CINNABAR,
@@ -59,7 +60,6 @@ from destiny_calculator.time_utils import DEFAULT_FLOW_YEARS, MAX_FLOW_YEARS
 from destiny_calculator.timing import timing_bounds, timing_window
 
 
-FOLDS = {"自動判定（重複時間需另選）": None, "第一次": 0, "第二次": 1}
 EPHEMERIS_PATH = Path(__file__).resolve().parent / "data" / "ephemeris"
 
 
@@ -153,7 +153,10 @@ def _move_query(target=None, *, required=None, ziwei_mode=None):
 
 def _clear():
     ai_ask.cleanup()
+    # A reset round number could bring back an old uploader key, and its file.
+    next_round = st.session_state.get(load_report.ROUND_KEY, 0) + 1
     st.session_state.clear()
+    st.session_state[load_report.ROUND_KEY] = next_round
 
 
 def _input_error(error, local, place):
@@ -193,6 +196,8 @@ def _birth_form(*, compact: bool = False):
     for key, value in defaults.items():
         st.session_state.setdefault(key, value)
     error_at, message, repeated = st.session_state.get("input_error", (None, "", False))
+
+    load_report.render()
 
     if not compact:
         st.subheader("出生資料", anchor=False)
@@ -325,6 +330,7 @@ def _submit_birth():
         _reset_browse(charts)
         state.pop("navigation_error", None)
         state.pop("input_error", None)
+        state.pop(load_report.RESULT_KEY, None)
     except ValueError as error:
         state.pop("report", None)
         _reset_browse({})
