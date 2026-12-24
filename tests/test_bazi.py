@@ -11,7 +11,9 @@ from destiny_calculator import (
     calculate_bazi,
     find_bazi_relations,
     get_city,
+    timing_window,
 )
+from destiny_calculator.bazi import luck_timing
 
 ALLOWED_RELATION_KINDS = frozenset({
     "天干五合",
@@ -181,6 +183,33 @@ class BaziTests(unittest.TestCase):
         chart = calculate_bazi(birth, datetime(2024, 11, 3, 1, 30), fold=1)
         self.assertEqual(chart.query_datetime.fold, 1)
         self.assertEqual(chart.query_datetime.astimezone(UTC), datetime(2024, 11, 3, 6, 30, tzinfo=UTC))
+
+    def test_luck_timing_matches_luck_periods(self):
+        chart = calculate_bazi(self.birth, datetime(2026, 10, 28, 12))
+        periods = luck_timing(chart)
+        self.assertTrue(periods)
+        self.assertEqual(periods[0].label, "癸未")
+        self.assertEqual(periods[0].starts_at.isoformat(), "2003-07-01T00:00:00+08:00")
+        self.assertEqual(
+            [(p.label, p.starts_at, p.ends_at) for p in periods],
+            [(lp.pillar.gan_zhi, lp.starts_at, lp.ends_at) for lp in chart.luck_periods],
+        )
+        for p in periods:
+            self.assertEqual(p.method, "bazi")
+            self.assertEqual(p.level, 1)
+
+        ny_birth = BirthData(
+            datetime(2000, 8, 16, 4),
+            BirthPlace("New York", 40.7, -74.0, "America/New_York"),
+            "female",
+        )
+        ny_chart = calculate_bazi(ny_birth, ny_birth.local_datetime)
+        ny_periods = luck_timing(ny_chart)
+        self.assertEqual(ny_periods[0].starts_at.isoformat(), "2003-08-31T00:00:00-04:00")
+
+        birth_chart = calculate_bazi(self.birth, self.birth.local_datetime)
+        window = timing_window(luck_timing(birth_chart), birth_chart.query_datetime, (0, 5))
+        self.assertEqual(window.current, ())
 
 
 class BaziRelationTests(unittest.TestCase):

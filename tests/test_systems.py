@@ -8,13 +8,22 @@ from destiny_calculator import (
     BaziChart,
     BirthData,
     calculate_bazi,
+    calculate_chenggu,
     calculate_heluo,
     calculate_jyotish,
     calculate_qizheng,
     calculate_western,
+    calculate_ziwei,
     get_city,
 )
-from destiny_calculator.systems import PART_LABELS, SYSTEM_CATALOG, TIMING_LEVELS, system_of, system_status
+from destiny_calculator.systems import (
+    PART_LABELS,
+    SYSTEM_CATALOG,
+    TIMING_LEVELS,
+    system_of,
+    system_status,
+    timeline_periods,
+)
 from destiny_calculator.western import WesternChart
 from destiny_calculator.western_timing import calculate_western_timing
 
@@ -107,6 +116,22 @@ class SystemCatalogTests(unittest.TestCase):
         for name in ("bazi", "ninestar", "qizheng", "western", "jyotish", "tzolkin", "birthday_card"):
             with self.subTest(name=name):
                 self.assertIsNone(SYSTEM_CATALOG[name].leap_month)
+
+    def test_timeline_periods_cover_bazi_and_ziwei_without_changing_export_flags(self):
+        birth = BirthData(datetime(2000, 8, 16, 4), get_city("臺北"), "female")
+        query = datetime(2026, 10, 28, 12)
+        for chart in (calculate_bazi(birth, query), calculate_ziwei(birth, query)):
+            info = system_of(chart)
+            periods = timeline_periods(chart)
+            with self.subTest(name=info.name):
+                self.assertTrue(periods)
+                self.assertFalse(info.has_periods)
+                for p in periods:
+                    self.assertIn(p.method, info.timing_levels)
+                    self.assertTrue(1 <= p.level <= len(info.timing_levels[p.method]))
+        heluo = calculate_heluo(birth)
+        self.assertEqual(timeline_periods(heluo), heluo.periods)
+        self.assertEqual(timeline_periods(calculate_chenggu(birth)), ())
 
 
 class SystemStatusTests(unittest.TestCase):

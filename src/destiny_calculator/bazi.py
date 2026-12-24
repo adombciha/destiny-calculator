@@ -14,6 +14,7 @@ from .calendar_rules import (
 )
 from .models import BirthData
 from .time_utils import MAX_FLOW_YEARS, validate_flow_years
+from .timing import TimingPeriod
 
 TRADITIONAL = str.maketrans({"财": "財", "伤": "傷", "杀": "殺"})
 
@@ -261,6 +262,13 @@ def _flow_month(query: datetime, lunar: Lunar, day_stem: str) -> BaziPeriod:
         pillar(lunar.getEightChar().getMonth(), day_stem),
         calendar_datetime(lunar.getPrevJie().getSolar()).astimezone(query.tzinfo),
         calendar_datetime(lunar.getNextJie().getSolar()).astimezone(query.tzinfo),
+    )
+
+
+def luck_timing(chart: BaziChart) -> tuple[TimingPeriod, ...]:
+    """Convert 大運 periods into shared timeline periods."""
+    return tuple(
+        TimingPeriod("bazi", 1, p.pillar.gan_zhi, p.starts_at, p.ends_at) for p in chart.luck_periods
     )
 
 

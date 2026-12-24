@@ -5,17 +5,18 @@ from dataclasses import dataclass
 from types import MappingProxyType
 from typing import Literal, NamedTuple
 
-from .bazi import BaziChart
+from .bazi import BaziChart, luck_timing
 from .birthday_card import BirthdayCardChart
 from .chenggu import ChengguChart
 from .heluo import HeluoChart
 from .jyotish import JyotishChart
 from .ninestar import NineStarChart
 from .qizheng import QizhengChart
+from .timing import TimingPeriod
 from .tzolkin import TzolkinChart
 from .western import WesternChart
 from .xiuyao import XiuyaoChart
-from .ziwei import ZiweiChart
+from .ziwei import ZiweiChart, decadal_timing
 
 
 class LeapMonthRule(NamedTuple):
@@ -28,7 +29,7 @@ class SystemInfo:
     name: str
     chart_type: type
     uses_query: bool = False  # chart depends on the query time (bazi, ziwei)
-    has_periods: bool = False  # chart.periods feed the timeline (jyotish, qizheng, heluo)
+    has_periods: bool = False  # chart has its own periods, exported under timing (jyotish, qizheng, heluo)
     timing_levels: Mapping[str, tuple[str, ...]] = MappingProxyType({})  # method -> level names, index = level - 1
     leap_month: LeapMonthRule | None = None  # None: the system does not use Chinese lunar months
 
@@ -37,11 +38,17 @@ class SystemInfo:
 SYSTEM_CATALOG = {
     info.name: info
     for info in (
-        SystemInfo("bazi", BaziChart, uses_query=True),
+        SystemInfo(
+            "bazi",
+            BaziChart,
+            uses_query=True,
+            timing_levels=MappingProxyType({"bazi": ("八字大運",)}),
+        ),
         SystemInfo(
             "ziwei",
             ZiweiChart,
             uses_query=True,
+            timing_levels=MappingProxyType({"ziwei": ("紫微大限",)}),
             leap_month=LeapMonthRule(
                 "閏月十五日前依本月，十六日起依次月",
                 "iztro 預設與知命八字；《紫微斗數全書》原文整個閏月算下月，未採用",
@@ -101,6 +108,15 @@ def system_of(chart) -> SystemInfo:
         return _BY_TYPE[type(chart)]
     except KeyError:
         raise ValueError("Unsupported chart system.") from None
+
+
+def timeline_periods(chart) -> tuple[TimingPeriod, ...]:
+    """Periods for the page's timeline. Kept apart from has_periods, which also drives the export."""
+    if isinstance(chart, BaziChart):
+        return luck_timing(chart)
+    if isinstance(chart, ZiweiChart):
+        return decadal_timing(chart)
+    return chart.periods if system_of(chart).has_periods else ()
 
 
 PART_LABELS = MappingProxyType({"houses": "宮位", "timing": "時間主星"})

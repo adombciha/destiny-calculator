@@ -12,7 +12,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 # ziwei takes the izthon converters from here so they are never used without the table fix below.
 from izthon.lunar_lite import LunarDate, lunar_to_solar, solar_to_lunar
 from izthon.lunar_lite import constants as _izthon_constants, convertor as _izthon_convertor
-from lunar_python import Solar
+from lunar_python import Lunar, Solar
 from lunar_python.util import LunarUtil
 
 if TYPE_CHECKING:  # models imports this module at runtime
@@ -138,6 +138,12 @@ def lunar_date(day: date) -> LunarDay:
     """Chinese lunar date of a civil date, from lunar-python."""
     lunar = Solar.fromYmd(day.year, day.month, day.day).getLunar()
     return LunarDay(lunar.getYear(), abs(lunar.getMonth()), lunar.getDay(), lunar.getMonth() < 0)
+
+
+def lunar_new_year(year: int) -> date:
+    """Civil date of 正月初一, from lunar-python because izthon's table ends at 2100."""
+    day = Lunar.fromYmd(year, 1, 1).getSolar()
+    return date(day.getYear(), day.getMonth(), day.getDay())
 
 
 def lunar_year_gan_zhi(year: int) -> str:
