@@ -203,7 +203,7 @@ report_json = export_report_json((bazi, ziwei, western))
 - **西洋時間主星**依出生地太陽真高度判定日夜。年度小限用生日與整宮守護星，閏日生在平年以 2 月 28 日換段。法達以 Abu Maʿshar 日夜順序排列，交點置於首輪末尾，75 年後沿用同序循環。黃道分期採 Valens 福點／精神點、360 日年、30 日月及前兩層，次期走完一圈後按原典跳至對宮。 [《Anthologies》卷四](https://raw.githubusercontent.com/janegca/latex-valens/main/Valens-Anthologies-Annotated.pdf) · [法達規則引文](https://birchfieldastrology.com/wp-content/uploads/2020/07/firdar_revision-02-2020-07-13.pdf)
 - **印度占星**採 Lahiri、地心、平均羅喉與整宮。Vimshottari 依月亮宿內黃經弧長算出生餘運，每年 365.2425 日，涵蓋出生後 120 個固定年。 [分盤與大運算例](https://www.vedicastrologer.org/articles/vedic_astro_textbook.pdf)
 - **七政四餘**使用 Swiss Ephemeris 七曜、平均月交點和平均月球遠地點。紫炁採明代躔度為錨點與 10,228 日週期。二十八宿採《新法曆書》1628 年固定黃道宿界。命宮用當地視太陽時支，十干化曜用 UTC+8 立春年干。童限與百六大限用等寬宮位換算，行度輸出各生日的快照。採用當日距星、不同交點或古制不等宮的排盤會出現差異。 [黃道宿度表](https://zh.wikisource.org/zh-hant/欽定古今圖書集成/曆象彙編/曆法典/第053卷) · [《張果星宗》影印](https://zh.wikisource.org/wiki/Index:Gujin_Tushu_Jicheng,_Volume_468_(1700-1725).djvu) · [紫炁推算考證](https://faculty.ustc.edu.cn/niuweixing/en/lwcg/64060/content/20711.htm)
-- **河洛理數**採 1929 年文明書局本。以現有八字四柱起卦、按農曆正月初一換流年，先天與後天各走六爻。農曆閏月沿用原月序（未查證）。 [《河洛理數》卷一](https://www.shidianguji.com/zh/book/NA09030/chapter/1m8od60nhc1me)
+- **河洛理數**採 1929 年文明書局本。以現有八字四柱起卦、按農曆正月初一換流年，先天與後天各走六爻。天數大於 25 時只減一次 25、地數大於 30 時只減一次 30，再取個位數；個位是 0 取十位數，是 5 走中宮寄卦（原典未查證，目前只有[二手資料](http://www.guoxueruanjian.com/heluolishu/p/372.html)）。農曆閏月沿用原月序（未查證）。 [《河洛理數》卷一](https://www.shidianguji.com/zh/book/NA09030/chapter/1m8od60nhc1me)
 
 ## 生日系統規則
 
