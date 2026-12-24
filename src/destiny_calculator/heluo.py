@@ -108,6 +108,12 @@ def _heaven_earth(pillars: tuple[Pillar, ...]) -> tuple[int, int]:
 
 
 def _trigram(total: int, base: int, center: str) -> int:
+    """Map a heaven/earth total to a trigram index.
+
+    Subtract `base` at most once (not multiples); a ones digit of 0 uses the
+    tens digit, and 5 maps to `center`. Maintainer decision in #21; not
+    verified against the original text.
+    """
     if total > base:
         total -= base
     digit = total % 10 or total // 10

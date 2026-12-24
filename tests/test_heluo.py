@@ -6,6 +6,7 @@ from itertools import pairwise
 from destiny_calculator.calendar_rules import solar
 from destiny_calculator.export import export_chart_json
 from destiny_calculator.heluo import (
+    _TRIGRAMS,
     _hexagram,
     _later_heaven,
     _trigram,
@@ -143,6 +144,42 @@ class HeluoTests(unittest.TestCase):
         self.assertEqual((chart.earlier_heaven.name, chart.earlier_heaven.line_name), ("坎", "上六"))
         # Counting the leap 5th month as the 6th month (even) would give 井 instead of 渙.
         self.assertEqual(chart.later_heaven.name, "渙")
+
+    def test_heaven_number_subtracts_25_only_once(self):
+        for total, expected in (
+            (26, "坎"),
+            (51, "乾"),
+            (57, "坤"),  # Subtracting multiples of 25 (50) would leave 7 (兌).
+        ):
+            with self.subTest(total=total):
+                self.assertEqual(_TRIGRAMS[_trigram(total, 25, "艮")], expected)
+
+        for total in (25, 50):
+            for center in ("艮", "坤", "離", "兌"):
+                with self.subTest(total=total, center=center):
+                    self.assertEqual(_TRIGRAMS[_trigram(total, 25, center)], center)
+
+    def test_earth_number_subtracts_30_only_once(self):
+        for total, expected in ((30, "震"), (31, "坎"), (60, "震"), (61, "坎")):
+            with self.subTest(total=total):
+                self.assertEqual(_TRIGRAMS[_trigram(total, 30, "艮")], expected)
+
+    def test_large_totals_reach_the_natal_hexagram(self):
+        for moment, totals, earlier, upper, lower, line_name, later in (
+            # 1989 and 1987 are yin years for a male chart, so heaven maps to the lower trigram.
+            (datetime(1989, 5, 22, 18, 30), (57, 16), "否", "乾", "坤", "初六", "大壯"),
+            (datetime(1984, 2, 10, 4, 30), (12, 60), "復", "坤", "震", "六二", "萃"),
+            (datetime(1987, 9, 18, 2, 30), (50, 24), "家人", "巽", "離", "九三", "恆"),
+        ):
+            with self.subTest(moment=moment):
+                chart = calculate_heluo(BirthData(moment, self.taipei, "male"))
+                self.assertEqual((chart.heaven_number, chart.earth_number), totals)
+                first = chart.earlier_heaven
+                self.assertEqual(
+                    (first.name, first.upper_trigram, first.lower_trigram, first.line_name),
+                    (earlier, upper, lower, line_name),
+                )
+                self.assertEqual(chart.later_heaven.name, later)
 
 
 if __name__ == "__main__":
