@@ -18,6 +18,8 @@ from destiny_calculator import (
     get_city,
 )
 
+from destiny_calculator.ai_brief import TOPICS
+
 HAS_UI = importlib.util.find_spec("streamlit") is not None
 if HAS_UI:
     from streamlit.testing.v1 import AppTest
@@ -145,6 +147,86 @@ class ReadReportTests(unittest.TestCase):
                     load_report.read_report(data)
                 self.assertIs(type(caught.exception), ValueError)
                 self.assertRegex(str(caught.exception), re.compile("[一-鿿]"))
+
+    def test_reads_first_occurrence_and_converts_other_utc_offset(self):
+        place = BirthPlace("x" * 100, 40, -74, "America/New_York")
+        birth = BirthData(datetime(2000, 10, 29, 1, 30), place, "female", fold=0)
+        # 2020-11-01T01:15:07-04:00 is the first occurrence (EDT), expressed in UTC here.
+        query_utc = datetime(2020, 11, 1, 5, 15, 7, tzinfo=UTC)
+        data = edited(manual_report(birth), query_datetime=query_utc.isoformat())
+        loaded = load_report.read_report(data)
+        self.assertEqual(loaded.birth, birth)
+        self.assertIs(type(loaded.birth.place.longitude), float)
+        self.assertEqual((loaded.birth_fold, loaded.query_fold), (0, 0))
+        self.assertEqual(loaded.query.astimezone(UTC), query_utc)
+        self.assertEqual(loaded.query.tzinfo, birth.resolved_datetime.tzinfo)
+
+    def test_accepts_boundary_cases(self):
+        good = demo_report()
+        # Non-ambiguous time ignores an explicit fold=1 in the file.
+        loaded = load_report.read_report(edited(good, "birth", fold=1))
+        self.assertIsNone(loaded.birth_fold)
+        # Missing query_datetime key (not only null) yields None.
+        loaded = load_report.read_report(edited(good, query_datetime=...))
+        self.assertIsNone(loaded.query)
+        self.assertIsNone(loaded.query_fold)
+        # Query instant equal to birth instant is allowed.
+        same_as_birth = demo_birth().resolved_datetime.isoformat()
+        loaded = load_report.read_report(edited(good, query_datetime=same_as_birth))
+        self.assertEqual(loaded.query, demo_birth().resolved_datetime)
+        # File at the exact byte limit is accepted.
+        with patch("app_ui.load_report.MAX_REPORT_BYTES", len(good)):
+            self.assertEqual(load_report.read_report(good).birth, demo_birth())
+
+    def test_rejects_additional_edge_cases_without_echoing_contents(self):
+        good = demo_report()
+        ambiguous = manual_report(manual_birth())
+        sentinel = "SENTINEL_SECRET_98765"
+
+        def birth(**changes):
+            return edited(good, "birth", **changes)
+
+        def place(**changes):
+            return edited(good, "birth", "place", **changes)
+
+        cases = {
+            "not JSON with sentinel": sentinel.encode(),
+            "null JSON": b"null",
+            "unknown schema": edited(good, schema_version=sentinel),
+            "empty place name": place(name="   "),
+            "missing place key": place(longitude=...),
+            "longitude 181": place(longitude=181),
+            "longitude inf": place(longitude=float("inf")),
+            "longitude bool": place(longitude=False),
+            "sentinel timezone": place(timezone=sentinel),
+            "missing gender": birth(gender=...),
+            "sentinel gender": birth(gender=sentinel),
+            "birth microseconds": birth(local_datetime="2000-08-16T04:00:00.123456"),
+            "birth space separator": birth(local_datetime="2000-08-16 04:00:00"),
+            "nonexistent DST birth": edited(
+                ambiguous, "birth", local_datetime="2000-04-02T02:30:00", fold=0
+            ),
+            "ambiguous fold bool True": edited(ambiguous, "birth", fold=True),
+            "ambiguous fold bool False": edited(ambiguous, "birth", fold=False),
+            "ambiguous fold out of range": edited(ambiguous, "birth", fold=2),
+            "ambiguous fold string": edited(ambiguous, "birth", fold="1"),
+            "query overflows year 2099 in birth zone": edited(
+                good, query_datetime="2099-12-31T23:59:59+00:00"
+            ),
+            "query overflows year 9999": edited(
+                good, query_datetime="9999-12-31T23:59:59-14:00"
+            ),
+            "query date only": edited(good, query_datetime="2026-10-28"),
+            "query non-string": edited(good, query_datetime=20261028),
+            "query sentinel": edited(good, query_datetime=sentinel),
+        }
+        for name, data in cases.items():
+            with self.subTest(name=name):
+                with self.assertRaises(ValueError) as caught:
+                    load_report.read_report(data)
+                self.assertIs(type(caught.exception), ValueError)
+                self.assertRegex(str(caught.exception), re.compile("[一-鿿]"))
+                self.assertNotIn(sentinel, str(caught.exception))
 
 
 @unittest.skipUnless(HAS_UI, "Install the ui extra to run interface tests.")
@@ -295,6 +377,73 @@ class LoadReportAppTests(unittest.TestCase):
         self.assertTrue(any(name in t.value for t in app.text))
         for element in (*app.markdown, *app.success, *app.caption):
             self.assertNotIn("example.test", element.value)
+
+    def test_loading_preserves_ai_topic_and_clears_stale_input_error(self):
+        app = self.new_app()
+        topic = next(iter(TOPICS))
+        app.selectbox(key="ai_topic").set_value(topic)
+        app.selectbox(key="city").set_value("手動地點").run()
+        app.text_input(key="timezone").set_value("Mars/Olympus").run()
+        app = self.submit(app)
+        self.assertIn("input_error", app.session_state)
+        self.assertTrue(app.error)
+
+        app = self.load(app, demo_report())
+        self.assertEqual(app.session_state["ai_topic"], topic)
+        self.assertNotIn("input_error", app.session_state)
+        self.assertFalse(app.error)
+
+    def test_first_occurrence_fold_and_query_time_fold_zero(self):
+        place = BirthPlace("New York", 40.7128, -74.006, "America/New_York")
+        birth = BirthData(datetime(2000, 10, 29, 1, 30), place, "female", fold=0)
+        query = birth.resolve_query_time(datetime(2020, 11, 1, 1, 15, 7), fold=0)
+        data = export_report_json((calculate_birthday_card(birth),), query_datetime=query).encode()
+
+        app = self.load(self.new_app(), data)
+        self.assertEqual(app.selectbox(key="birth_fold").value, "第一次")
+        self.assertTrue(any("第一次" in t.value for t in app.text))
+        app = self.query_box(app).check().run()
+        self.assertEqual(app.selectbox(key="query_fold").value, "第一次")
+        self.assertEqual(app.time_input(key="query_time").value.fold, 0)
+        report = self.submit(app).session_state["report"]
+        self.assertEqual(report.birth.utc_datetime, birth.utc_datetime)
+        self.assertEqual(report.query.astimezone(UTC), query.astimezone(UTC))
+
+    def test_reloading_same_file_and_switching_between_reports(self):
+        birth_a = manual_birth()
+        report_a = manual_report(birth_a)
+        no_query = export_chart_json(calculate_birthday_card(demo_birth())).encode()
+
+        app = self.load(self.new_app(), report_a)
+        app = self.query_box(app).check().run()
+        self.assertFalse(app.session_state["use_now"])
+
+        # Loading a report without a query time resets use_now and hides the checkbox.
+        app = self.load(app, no_query)
+        self.assertTrue(app.session_state["use_now"])
+        self.assertFalse(any(c.label == QUERY_BOX for c in app.checkbox))
+
+        # Editing the form and uploading the exact same file restores it again.
+        app.date_input(key="birth_date").set_value(date(1995, 5, 5)).run()
+        app = self.load(app, no_query)
+        self.assertEqual(app.date_input(key="birth_date").value, date(2000, 8, 16))
+
+        # Loading a second report with a query time starts with the checkbox unchecked.
+        app = self.load(app, report_a)
+        app = self.query_box(app).check().run()
+        app = self.load(app, demo_report())
+        self.assertTrue(app.session_state["use_now"])
+        self.assertFalse(self.query_box(app).value)
+        app = self.query_box(app).check().run()
+        self.assertEqual(app.date_input(key="query_date").value, date(2026, 10, 28))
+
+    def test_tampered_results_in_report_are_ignored_and_recalculated(self):
+        original = self.submit(self.new_app()).session_state["report"]
+        tampered = edited(demo_report(), results={"bazi": {"status": "ok", "data": {"tampered": True}}})
+        app = self.load(self.new_app(), tampered)
+        report = self.submit(app).session_state["report"]
+        self.assertEqual(report.charts["bazi"].year.gan_zhi, original.charts["bazi"].year.gan_zhi)
+        self.assertEqual(report.charts["bazi"].hour.gan_zhi, original.charts["bazi"].hour.gan_zhi)
 
 
 if __name__ == "__main__":
