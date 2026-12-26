@@ -647,7 +647,7 @@ def main():
             for name, label in SYSTEMS.items() if statuses[name].state != "ok"
         ))
 
-    birth_hours.render(birth)
+    birth_hours.render(birth, ephemeris_path=EPHEMERIS_PATH)
 
     ctx = RenderContext(query, flow_years, _navigation, timing, statuses)
     groups = tuple(dict.fromkeys(spec.group for spec in SYSTEM_SPECS))

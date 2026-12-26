@@ -1,7 +1,9 @@
 """Calculate tropical geocentric natal charts with verified Swiss Ephemeris data."""
 
+from collections.abc import Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
+from datetime import UTC, datetime
 from importlib.metadata import PackageNotFoundError, version
 from importlib.resources import files
 from itertools import combinations
@@ -11,7 +13,7 @@ from math import isfinite, isclose
 from pathlib import Path
 from threading import RLock
 
-from .models import BirthData
+from .models import BirthData, BirthPlace
 
 
 SIGNS = (
@@ -189,6 +191,56 @@ def julian_days(swe, utc):
     return days
 
 
+def _placidus_houses(
+    swe, jd_ut1: float, latitude: float, longitude: float
+) -> tuple[tuple[float, ...], float, float]:
+    raw_cusps, angles = swe.houses(jd_ut1, latitude, longitude, b"P")
+    if (
+        len(raw_cusps) != 12
+        or len(angles) < 2
+        or not all(isfinite(v) for v in (*raw_cusps, *angles[:2]))
+    ):
+        raise ValueError("Invalid Placidus house geometry.")
+    candidate = tuple(v % 360 for v in raw_cusps)
+    arcs = tuple(
+        (candidate[(i + 1) % 12] - value) % 360 for i, value in enumerate(candidate)
+    )
+    if not all(0 < v < 360 for v in arcs) or not isclose(sum(arcs), 360, abs_tol=1e-7):
+        raise ValueError("Placidus house cusps do not partition the zodiac.")
+    return candidate, angles[0] % 360, angles[1] % 360
+
+
+def placidus_ascendant_signs(
+    utc_instants: Sequence[datetime],
+    place: BirthPlace,
+    *,
+    ephemeris_path: str | Path,
+) -> tuple[str | None, ...]:
+    """Return the tropical Placidus ascendant sign for each UTC instant at place."""
+    if not isinstance(place, BirthPlace):
+        raise ValueError("place must be a BirthPlace.")
+    instants = []
+    for instant in utc_instants:
+        if not isinstance(instant, datetime) or instant.tzinfo is None or instant.utcoffset() is None:
+            raise ValueError("utc_instants must contain timezone-aware datetimes.")
+        instants.append(instant.astimezone(UTC))
+    if not instants:
+        return ()
+    results: list[str | None] = []
+    with ephemeris_session(ephemeris_path) as (swe, _, _, _):
+        for utc in instants:
+            try:
+                _, jd_ut1 = julian_days(swe, utc)
+                _, ascendant, _ = _placidus_houses(
+                    swe, jd_ut1, place.latitude, place.longitude
+                )
+            except (swe.Error, ValueError):
+                results.append(None)
+            else:
+                results.append(SIGNS[int(ascendant // 30) % 12])
+    return tuple(results)
+
+
 def calculate_western(birth: BirthData, *, ephemeris_path: str | Path) -> WesternChart:
     if not isinstance(birth, BirthData):
         raise ValueError("birth must be a BirthData.")
@@ -224,23 +276,11 @@ def calculate_western(birth: BirthData, *, ephemeris_path: str | Path) -> Wester
                     )
                 )
             try:
-                raw_cusps, angles = swe.houses(
-                    jd_ut1, birth.place.latitude, birth.place.longitude, b"P"
+                candidate, cand_asc, cand_mc = _placidus_houses(
+                    swe, jd_ut1, birth.place.latitude, birth.place.longitude
                 )
-                if (
-                    len(raw_cusps) != 12
-                    or len(angles) < 2
-                    or not all(isfinite(v) for v in (*raw_cusps, *angles[:2]))
-                ):
-                    raise ValueError("Invalid Placidus house geometry.")
-                candidate = tuple(v % 360 for v in raw_cusps)
-                arcs = tuple(
-                    (candidate[(i + 1) % 12] - value) % 360 for i, value in enumerate(candidate)
-                )
-                if not all(0 < v < 360 for v in arcs) or not isclose(sum(arcs), 360, abs_tol=1e-7):
-                    raise ValueError("Placidus house cusps do not partition the zodiac.")
                 planets = [replace(p, house=_house(p.longitude, candidate)) for p in planets]
-                cusps, ascendant, midheaven = candidate, angles[0] % 360, angles[1] % 360
+                cusps, ascendant, midheaven = candidate, cand_asc, cand_mc
             except (swe.Error, ValueError):
                 house_error = "Placidus houses are unavailable for this birth location and time."
                 planets = [replace(p, house=None) for p in planets]
