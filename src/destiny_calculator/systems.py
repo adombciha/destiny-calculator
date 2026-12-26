@@ -100,6 +100,9 @@ SYSTEM_CATALOG = {
     )
 }
 TIMING_LEVELS = {m: names for s in SYSTEM_CATALOG.values() for m, names in s.timing_levels.items()}
+TIMING_SYSTEMS = MappingProxyType(
+    {m: s.name for s in SYSTEM_CATALOG.values() for m in s.timing_levels}
+)
 _BY_TYPE = {info.chart_type: info for info in SYSTEM_CATALOG.values()}
 
 

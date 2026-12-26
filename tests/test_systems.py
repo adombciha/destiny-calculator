@@ -20,6 +20,7 @@ from destiny_calculator.systems import (
     PART_LABELS,
     SYSTEM_CATALOG,
     TIMING_LEVELS,
+    TIMING_SYSTEMS,
     system_of,
     system_status,
     timeline_periods,
@@ -94,6 +95,16 @@ class SystemCatalogTests(unittest.TestCase):
                 for method, names in info.timing_levels.items():
                     self.assertEqual(TIMING_LEVELS[method], names)
         self.assertEqual(method_count, len(TIMING_LEVELS))
+
+    def test_timing_systems_maps_every_method_and_is_immutable(self):
+        self.assertEqual(set(TIMING_SYSTEMS), set(TIMING_LEVELS))
+        self.assertEqual(len(TIMING_SYSTEMS), len(TIMING_LEVELS))
+        for method, system_name in TIMING_SYSTEMS.items():
+            with self.subTest(method=method):
+                self.assertIn(system_name, SYSTEM_CATALOG)
+                self.assertIn(method, SYSTEM_CATALOG[system_name].timing_levels)
+        with self.assertRaises(TypeError):
+            TIMING_SYSTEMS["mutated"] = "bazi"
 
     def test_system_of_rejects_none_and_chart_class(self):
         for bad in (None, BaziChart):

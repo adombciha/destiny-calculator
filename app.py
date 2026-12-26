@@ -9,7 +9,7 @@ from typing import Literal
 
 import streamlit as st
 
-from app_ui import ai_ask, birthday, classic, load_report
+from app_ui import ai_ask, birthday, classic, load_report, upcoming
 from app_ui.classic import RenderContext, timing_label, timing_panel, timing_stamp
 from app_ui.classic import format_time as _format
 from app_ui.load_report import FOLDS
@@ -57,7 +57,7 @@ from destiny_calculator import (
     resolve_local_time,
 )
 from destiny_calculator.time_utils import DEFAULT_FLOW_YEARS, MAX_FLOW_YEARS
-from destiny_calculator.timing import timing_bounds, timing_window
+from destiny_calculator.timing import timing_bounds, timing_window, upcoming_end
 
 
 EPHEMERIS_PATH = Path(__file__).resolve().parent / "data" / "ephemeris"
@@ -141,7 +141,11 @@ def _move_query(target=None, *, required=None, ziwei_mode=None):
     query = report.query
     st.session_state["report"] = report
     st.session_state["query_date"] = query.date()
-    st.session_state["query_time"] = query.timetz().replace(tzinfo=None)
+    st.session_state["query_time"] = (
+        query.timetz().replace(tzinfo=None)
+        if target is None
+        else query.timetz().replace(tzinfo=None, microsecond=0, fold=0)
+    )
     st.session_state["query_fold"] = "第二次" if query.fold else "第一次"
     st.session_state["use_now"] = target is None
     if target is None:
@@ -488,6 +492,7 @@ def _timeline(birth, query, years, periods):
                 },
                 width="stretch",
             )
+    upcoming.render(periods, query, SYSTEMS, _move_query)
     timing_panel(periods, query, years)
 
 
@@ -574,7 +579,12 @@ def main():
         if "western" in charts:
             try:
                 _, horizon = timing_bounds(query, flow_years)
-                timing = western_timing.calculate_western_timing(charts["western"], through=horizon)
+                through = max(
+                    horizon,
+                    upcoming_end(query, upcoming.selected_years(st.session_state)),
+                    key=lambda t: t.astimezone(UTC),
+                )
+                timing = western_timing.calculate_western_timing(charts["western"], through=through)
             except ValueError as error:
                 timing_error = str(error)
         statuses = {
