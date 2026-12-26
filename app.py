@@ -9,7 +9,7 @@ from typing import Literal
 
 import streamlit as st
 
-from app_ui import ai_ask, birthday, classic, load_report, upcoming
+from app_ui import ai_ask, birth_hours, birthday, classic, load_report, upcoming
 from app_ui.classic import RenderContext, timing_label, timing_panel, timing_stamp
 from app_ui.classic import format_time as _format
 from app_ui.load_report import FOLDS
@@ -646,6 +646,8 @@ def main():
             )
             for name, label in SYSTEMS.items() if statuses[name].state != "ok"
         ))
+
+    birth_hours.render(birth)
 
     ctx = RenderContext(query, flow_years, _navigation, timing, statuses)
     groups = tuple(dict.fromkeys(spec.group for spec in SYSTEM_SPECS))
