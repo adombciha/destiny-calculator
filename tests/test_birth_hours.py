@@ -1,5 +1,6 @@
 """Unit, DST/boundary, minimal-env, and Streamlit UI tests for birth-hour comparison."""
 
+import ast
 import importlib.util
 import json
 import os
@@ -7,8 +8,8 @@ import subprocess
 import sys
 import textwrap
 import unittest
-from dataclasses import FrozenInstanceError
-from datetime import UTC, date, datetime, time
+from dataclasses import FrozenInstanceError, replace
+from datetime import UTC, date, datetime, time, timedelta
 from pathlib import Path
 from unittest.mock import patch
 
@@ -367,6 +368,187 @@ class BirthHoursTests(unittest.TestCase):
         self.assertEqual(out["current_indices"], [2])
         self.assertEqual(out["blocked_loaded"], [])
 
+    def test_all_24_hours_and_minute_boundaries_map_to_expected_slot(self):
+        from destiny_calculator.birth_hours import compare_birth_hours, slot_index_for_hour
+
+        expected_indices = [0] + [i for i in range(1, 12) for _ in range(2)] + [12]
+        self.assertEqual([slot_index_for_hour(h) for h in range(24)], expected_indices)
+
+        taipei = get_city("臺北")
+        for hour, minute, expected_index, expected_name in (
+            (0, 59, 0, "早子"),
+            (1, 0, 1, "丑"),
+            (2, 59, 1, "丑"),
+            (22, 59, 11, "亥"),
+            (23, 0, 12, "晚子"),
+            (23, 59, 12, "晚子"),
+        ):
+            with self.subTest(time=f"{hour:02d}:{minute:02d}"):
+                birth = BirthData(datetime(2000, 8, 16, hour, minute), taipei, "female")
+                rows = compare_birth_hours(birth)
+                current_rows = [r for r in rows if r.is_current]
+                self.assertEqual(len(current_rows), 1)
+                current = current_rows[0]
+                self.assertEqual(current.slot.index, expected_index)
+                self.assertEqual(current.slot.name, expected_name)
+                self.assertEqual(current.birth, birth)
+                self.assertEqual(current.birth.local_datetime.minute, minute)
+                if HAS_UI:
+                    note = birth_hours_ui.table_rows(rows)[expected_index]["備註"]
+                    self.assertEqual(note, f"目前（{hour:02d}:{minute:02d}）")
+
+    def test_solar_term_boundary_in_new_york_and_male_gender_propagation(self):
+        from destiny_calculator.birth_hours import compare_birth_hours
+
+        ny = BirthPlace("New York", 40.7128, -74.006, "America/New_York")
+        # 立春 2024 is 2024-02-04 16:27 UTC+8 = 03:27 EST (inside 寅 03:00–05:00).
+        in_yin = BirthData(datetime(2024, 2, 4, 4, 0), ny, "male")
+        in_yin_rows = compare_birth_hours(in_yin)
+        self.assertEqual(in_yin_rows[1].four_pillars[:2], ("癸卯", "乙丑"))
+        self.assertEqual(in_yin_rows[2].four_pillars[:2], ("甲辰", "丙寅"))
+        self.assertTrue(in_yin_rows[2].is_current)
+
+        noon = BirthData(datetime(2024, 2, 4, 12, 0), ny, "male")
+        noon_rows = compare_birth_hours(noon)
+        self.assertEqual(noon_rows[2].four_pillars[:2], ("癸卯", "乙丑"))
+        self.assertEqual(noon_rows[3].four_pillars[:2], ("甲辰", "丙寅"))
+
+        # Confirm birth.gender="male" is propagated to every non-current row.
+        female_rows = compare_birth_hours(BirthData(datetime(2024, 2, 4, 12, 0), ny, "female"))
+        self.assertNotEqual(
+            tuple((r.ziwei_ming_gan_zhi, r.heluo_yuan_tang) for r in noon_rows),
+            tuple((r.ziwei_ming_gan_zhi, r.heluo_yuan_tang) for r in female_rows),
+        )
+        for row in noon_rows:
+            with self.subTest(slot=row.slot.name):
+                self.assertEqual(row.birth.gender, "male")
+                expected = _engine_snapshot(row.birth)
+                for field_name, value in expected.items():
+                    self.assertEqual(getattr(row, field_name), value)
+
+    def test_leap_month_late_zi_lunar_new_year_and_1900_01_30_boundary(self):
+        from destiny_calculator.birth_hours import compare_birth_hours
+
+        taipei = get_city("臺北")
+        # 2034-01-05 is 2033 閏冬月十五; late zi rolls to day 16 (corrected izthon table).
+        for birth_dt, case in (
+            (datetime(2034, 1, 5, 12, 0), "leap_2033_day_15"),
+            (datetime(2023, 1, 21, 12, 0), "lunar_new_year_eve_2023"),
+        ):
+            with self.subTest(case=case):
+                rows = compare_birth_hours(BirthData(birth_dt, taipei, "female"))
+                for idx in (0, 12):
+                    expected = _engine_snapshot(rows[idx].birth)
+                    for field_name, value in expected.items():
+                        self.assertEqual(getattr(rows[idx], field_name), value)
+                self.assertNotEqual(rows[0].chenggu_weight_text, rows[12].chenggu_weight_text)
+
+        # 1900-01-30 23:30 rolls into 1900-01-31 for chenggu, while Ziwei stays below its floor.
+        jan30_late = BirthData(datetime(1900, 1, 30, 23, 30), taipei, "female")
+        jan30_rows = compare_birth_hours(jan30_late)
+        self.assertEqual(len(jan30_rows), 13)
+        for row in jan30_rows:
+            self.assertIsNone(row.ziwei_ming_gan_zhi)
+            self.assertIsNone(row.ziwei_major_stars)
+            self.assertIsNone(row.ziwei_five_elements_class)
+            self.assertEqual(row.four_pillars, tuple(
+                p.gan_zhi for p in (
+                    lambda c: (c.year, c.month, c.day, c.hour)
+                )(calculate_bazi(row.birth, row.birth.local_datetime))
+            ))
+            self.assertEqual(row.chenggu_weight_text, calculate_chenggu(row.birth).weight_text)
+            self.assertEqual(row.heluo_hexagram, calculate_heluo(row.birth).earlier_heaven.name)
+        self.assertTrue(jan30_rows[12].is_current)
+        self.assertNotEqual(jan30_rows[0].chenggu_weight_text, jan30_rows[12].chenggu_weight_text)
+
+    def test_dst_midnight_skipped_and_ambiguous_occurrences_in_other_zones(self):
+        from destiny_calculator.birth_hours import compare_birth_hours
+
+        sao_paulo = BirthPlace("Sao Paulo", -23.5505, -46.6333, "America/Sao_Paulo")
+        # 2018-11-04 skipped 00:00 (spring forward 00:00 -> 01:00).
+        sp_spring = compare_birth_hours(BirthData(datetime(2018, 11, 4, 12, 0), sao_paulo, "male"))
+        self.assertEqual(sp_spring[0].time_status, "nonexistent")
+        self.assertIsNone(sp_spring[0].birth)
+        self.assertEqual(sp_spring[1].time_status, "ok")
+        self.assertIsNotNone(sp_spring[1].four_pillars)
+
+        # 2019-02-17 00:00 fell back to 2019-02-16 23:00, making late zi ambiguous.
+        sp_autumn = compare_birth_hours(BirthData(datetime(2019, 2, 16, 12, 0), sao_paulo, "female"))
+        self.assertEqual(sp_autumn[12].time_status, "ambiguous")
+        self.assertEqual(sp_autumn[12].fold, 0)
+        self.assertEqual(sp_autumn[12].birth.resolved_datetime.fold, 0)
+        for field_name, value in _engine_snapshot(sp_autumn[12].birth).items():
+            self.assertEqual(getattr(sp_autumn[12], field_name), value)
+
+        # Non-current and current fold=0 vs fold=1 on America/New_York fall-back day.
+        ny = BirthPlace("New York", 40.7128, -74.006, "America/New_York")
+        ny_noon = compare_birth_hours(BirthData(datetime(2024, 11, 3, 12, 0), ny, "male"))
+        self.assertEqual(ny_noon[1].time_status, "ambiguous")
+        self.assertEqual(ny_noon[1].fold, 0)
+        self.assertFalse(ny_noon[1].is_current)
+
+        ny_fold0 = BirthData(datetime(2024, 11, 3, 1, 30), ny, "male", fold=0)
+        ny_fold1 = BirthData(datetime(2024, 11, 3, 1, 30), ny, "male", fold=1)
+        rows0 = compare_birth_hours(ny_fold0)
+        rows1 = compare_birth_hours(ny_fold1)
+        self.assertEqual((rows0[1].time_status, rows0[1].fold), ("ambiguous", 0))
+        self.assertEqual((rows1[1].time_status, rows1[1].fold), ("ambiguous", 1))
+        self.assertEqual(rows1[1].birth.utc_datetime - rows0[1].birth.utc_datetime, timedelta(hours=1))
+        if HAS_UI:
+            self.assertEqual(birth_hours_ui.table_rows(ny_noon)[1]["備註"], "重複時刻，採第一次")
+            self.assertEqual(birth_hours_ui.table_rows(rows0)[1]["備註"], "目前（01:30）；重複時刻第一次")
+            self.assertEqual(birth_hours_ui.table_rows(rows1)[1]["備註"], "目前（01:30）；重複時刻第二次")
+
+    def test_bazi_ziwei_failure_isolation_heluo_empty_yuan_tang_and_imports(self):
+        from destiny_calculator import birth_hours as birth_hours_mod
+        from destiny_calculator.birth_hours import compare_birth_hours
+
+        demo = BirthData(datetime(2000, 8, 16, 4, 0), get_city("臺北"), "female")
+
+        with patch("destiny_calculator.calendar_rules.natal_gan_zhi", side_effect=ValueError("bazi down")):
+            bazi_fail = compare_birth_hours(demo)
+        for row in bazi_fail:
+            self.assertIsNone(row.four_pillars)
+            self.assertIsNotNone(row.ziwei_ming_gan_zhi)
+            self.assertIsNotNone(row.heluo_hexagram)
+            self.assertIsNotNone(row.chenggu_weight_text)
+        if HAS_UI:
+            self.assertEqual(birth_hours_ui.table_rows(bazi_fail)[0]["四柱"], "無法計算")
+
+        with patch("destiny_calculator.ziwei.calculate_ziwei", side_effect=ValueError("ziwei down")):
+            ziwei_fail = compare_birth_hours(demo)
+        for row in ziwei_fail:
+            self.assertIsNone(row.ziwei_ming_gan_zhi)
+            self.assertIsNone(row.ziwei_major_stars)
+            self.assertIsNone(row.ziwei_five_elements_class)
+            self.assertIsNotNone(row.four_pillars)
+            self.assertIsNotNone(row.heluo_hexagram)
+            self.assertIsNotNone(row.chenggu_weight_text)
+        if HAS_UI:
+            row0_ui = birth_hours_ui.table_rows(ziwei_fail)[0]
+            self.assertEqual(row0_ui["紫微命宮干支"], "無法計算")
+            self.assertEqual(row0_ui["命宮主星"], "無法計算")
+            self.assertEqual(row0_ui["五行局"], "無法計算")
+
+        if HAS_UI:
+            no_yuan_tang = replace(compare_birth_hours(demo)[0], heluo_yuan_tang=None)
+            self.assertEqual(
+                birth_hours_ui.table_rows((no_yuan_tang,))[0]["河洛先天卦"],
+                no_yuan_tang.heluo_hexagram,
+            )
+
+        tree = ast.parse(Path(birth_hours_mod.__file__).read_text(encoding="utf-8"))
+        banned = {"bazi", "izthon", "swisseph", "streamlit"}
+        found = set()
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                found.update(a.name.partition(".")[0] for a in node.names)
+            elif isinstance(node, ast.ImportFrom):
+                if node.module:
+                    found.add(node.module.partition(".")[0])
+                found.update(a.name for a in node.names)
+        self.assertFalse(found & banned, f"Forbidden imports in birth_hours.py: {sorted(found & banned)}")
+
 
 @unittest.skipUnless(HAS_UI, "Install the ui extra to run interface tests.")
 class BirthHoursAppTests(unittest.TestCase):
@@ -489,6 +671,58 @@ class BirthHoursAppTests(unittest.TestCase):
             self.assertNotIn(marker, cap.value)
         for md in panel.markdown:
             self.assertNotIn(marker, md.value)
+
+    def test_manual_timezone_resubmission_and_ambiguous_fold_selection(self):
+        app = self._new_app()
+        app.selectbox(key="city").set_value("手動地點").run()
+        secret_name = "Secret Manual Town"
+        app.text_input(key="place_name").set_value(secret_name)
+        app.text_input(key="timezone").set_value("America/New_York")
+        app.date_input(key="birth_date").set_value(date(2024, 11, 3))
+        app.time_input(key="birth_time").set_value(time(1, 30))
+        app.selectbox(key="birth_fold").set_value("第二次")
+        app.button(key="submit_birth").click().run()
+        app.session_state["birth_hours_open"] = True
+        app.run()
+        self.assertFalse(app.exception)
+
+        panel = self._expander(app)
+        captions = "\n".join(c.value for c in panel.caption)
+        self.assertIn("2024-11-03", captions)
+        self.assertIn("America/New_York", captions)
+        self.assertNotIn(secret_name, captions)
+        df = panel.dataframe[0].value
+        self.assertEqual(df.iloc[1]["備註"], "目前（01:30）；重複時刻第二次")
+
+        # Edit and resubmit a different birth; expanded table must reflect the new birth.
+        app.selectbox(key="city").set_value("臺北").run()
+        app.date_input(key="birth_date").set_value(date(2000, 8, 16))
+        app.time_input(key="birth_time").set_value(time(4, 0))
+        app.selectbox(key="birth_fold").set_value("自動判定（重複時間需另選）")
+        app.button(key="submit_birth").click().run()
+        self.assertFalse(app.exception)
+        if not app.session_state["birth_hours_open"]:
+            app.session_state["birth_hours_open"] = True
+            app.run()
+        panel = self._expander(app)
+        captions = "\n".join(c.value for c in panel.caption)
+        self.assertIn("2000-08-16", captions)
+        self.assertIn("Asia/Taipei", captions)
+        df = panel.dataframe[0].value
+        self.assertEqual(df.iloc[2]["備註"], "目前（04:00）")
+        self.assertEqual(df.iloc[1]["備註"], "")
+
+    def test_panel_still_renders_when_main_chart_calculation_fails(self):
+        with patch("app.calculate_results", return_value=({}, {"bazi": "simulated failure"})):
+            app = self._new_app()
+            app.button(key="submit_birth").click().run()
+        self.assertFalse(app.exception)
+        app.session_state["birth_hours_open"] = True
+        app.run()
+        self.assertFalse(app.exception)
+        df = self._expander(app).dataframe[0].value
+        self.assertEqual(len(df), 13)
+        self.assertEqual(df.iloc[2]["備註"], "目前（04:00）")
 
 
 if __name__ == "__main__":
