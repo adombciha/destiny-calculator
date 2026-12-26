@@ -1,7 +1,7 @@
 import importlib.util
 import json
 from dataclasses import replace
-from datetime import datetime
+from datetime import UTC, datetime
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
@@ -16,7 +16,7 @@ from destiny_calculator import (
     get_city,
     render_western_svg,
 )
-from destiny_calculator.western import _aspects, _house, format_zodiac
+from destiny_calculator.western import SIGNS, _aspects, _house, format_zodiac, placidus_ascendant_signs
 
 
 EPHEMERIS = Path(__file__).resolve().parents[1] / "data" / "ephemeris"
@@ -188,3 +188,71 @@ class WesternTests(unittest.TestCase):
             ValueError, "western"
         ):
             calculate_western(self.birth, ephemeris_path=EPHEMERIS)
+
+    def test_placidus_ascendant_signs_matches_calculate_western_and_handles_polar_and_validation(
+        self,
+    ):
+        import swisseph as swe
+
+        taipei = get_city("臺北")
+        sample_births = (
+            self.birth,
+            BirthData(datetime(1900, 1, 1, 0, 0), taipei, "female"),
+            BirthData(
+                datetime(2099, 12, 31, 21, 0),
+                BirthPlace("Taipei LA tz", taipei.latitude, taipei.longitude, "America/Los_Angeles"),
+                "female",
+            ),
+        )
+        utc_instants = [b.utc_datetime for b in sample_births]
+        self.assertEqual(utc_instants[-1], datetime(2100, 1, 1, 5, 0, tzinfo=UTC))
+        expected = tuple(
+            SIGNS[int(calculate_western(b, ephemeris_path=EPHEMERIS).ascendant // 30)]
+            for b in sample_births
+        )
+        actual = placidus_ascendant_signs(utc_instants, taipei, ephemeris_path=EPHEMERIS)
+        self.assertEqual(actual, expected)
+
+        for latitude in (89.0, -89.0):
+            with self.subTest(latitude=latitude):
+                polar = BirthPlace("Polar test", latitude, 0.0, "UTC")
+                self.assertEqual(
+                    placidus_ascendant_signs(utc_instants, polar, ephemeris_path=EPHEMERIS),
+                    (None,) * len(utc_instants),
+                )
+
+        with self.assertRaises(ValueError):
+            placidus_ascendant_signs(utc_instants, "not-a-place", ephemeris_path=EPHEMERIS)
+        with self.assertRaises(ValueError):
+            placidus_ascendant_signs([datetime(2000, 8, 16, 4, 0)], taipei, ephemeris_path=EPHEMERIS)
+
+        real_houses = swe.houses
+        call_count = 0
+
+        def flaky_houses(*args, **kwargs):
+            nonlocal call_count
+            call_count += 1
+            if call_count == 1:
+                raise swe.Error("simulated failure")
+            if call_count == 2:
+                return ((0.0,) * 12, (0.0, 0.0))
+            return real_houses(*args, **kwargs)
+
+        with patch("swisseph.houses", side_effect=flaky_houses):
+            partial = placidus_ascendant_signs(utc_instants, taipei, ephemeris_path=EPHEMERIS)
+        self.assertEqual(partial, (None, None, expected[2]))
+
+        polar_chart = calculate_western(
+            replace(self.birth, place=BirthPlace("Polar test", 89.0, 0.0, "UTC")),
+            ephemeris_path=EPHEMERIS,
+        )
+        self.assertEqual(polar_chart.house_status, "unavailable")
+        self.assertEqual(
+            polar_chart.house_error,
+            "Placidus houses are unavailable for this birth location and time.",
+        )
+        self.assertIsNone(polar_chart.ascendant)
+        self.assertEqual(
+            placidus_ascendant_signs((), taipei, ephemeris_path=EPHEMERIS),
+            (),
+        )

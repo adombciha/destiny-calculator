@@ -1,10 +1,12 @@
 """Compare all 13 traditional double-hour slots for one civil date and birthplace."""
 
 from dataclasses import dataclass
-from datetime import datetime, time
+from datetime import UTC, date, datetime, time, timedelta
+from pathlib import Path
 from typing import Literal
+from zoneinfo import ZoneInfo
 
-from . import calendar_rules, chenggu, heluo, ziwei
+from . import calendar_rules, chenggu, heluo, western, ziwei
 from .models import BirthData
 
 TimeStatus = Literal["ok", "ambiguous", "nonexistent"]
@@ -52,6 +54,7 @@ class BirthHourRow:
     heluo_hexagram: str | None
     heluo_yuan_tang: str | None
     chenggu_weight_text: str | None
+    western_ascendant_signs: tuple[str, str] | None = None
 
 
 def slot_index_for_hour(hour: int) -> int:
@@ -69,6 +72,37 @@ def _is_ambiguous(local: datetime, timezone_name: str) -> bool:
     return False
 
 
+def _slot_boundary_utc(local: datetime, zone: ZoneInfo) -> datetime:
+    """Convert a naive slot boundary to UTC; use fold=0 for overlaps and the jump instant for gaps."""
+    first = local.replace(tzinfo=zone, fold=0).astimezone(UTC)
+    if first.astimezone(zone).replace(tzinfo=None) == local:
+        return first
+    # Spring-forward gap: binary-search the first second local time reaches or passes `local`.
+    earlier = local.replace(tzinfo=zone, fold=1).astimezone(UTC)
+    span = int((first - earlier).total_seconds())
+    if span <= 0:
+        return first
+    low, high = 0, span
+    while low + 1 < high:
+        mid = (low + high) // 2
+        if (earlier + timedelta(seconds=mid)).astimezone(zone).replace(tzinfo=None) >= local:
+            high = mid
+        else:
+            low = mid
+    return earlier + timedelta(seconds=high)
+
+
+def _slot_utc_bounds(
+    birth_date: date, slot: BirthHourSlot, zone: ZoneInfo
+) -> tuple[datetime, datetime]:
+    start_local = datetime.combine(birth_date, time(slot.start_hour, 0))
+    if slot.end_hour == 24:
+        end_local = datetime.combine(birth_date + timedelta(days=1), time(0, 0))
+    else:
+        end_local = datetime.combine(birth_date, time(slot.end_hour, 0))
+    return _slot_boundary_utc(start_local, zone), _slot_boundary_utc(end_local, zone)
+
+
 def _nonexistent_row(slot: BirthHourSlot) -> BirthHourRow:
     return BirthHourRow(
         slot=slot,
@@ -83,6 +117,7 @@ def _nonexistent_row(slot: BirthHourSlot) -> BirthHourRow:
         heluo_hexagram=None,
         heluo_yuan_tang=None,
         chenggu_weight_text=None,
+        western_ascendant_signs=None,
     )
 
 
@@ -93,6 +128,7 @@ def _compute_row(
     is_current: bool,
     time_status: TimeStatus,
     fold: int | None,
+    western_ascendant_signs: tuple[str, str] | None = None,
 ) -> BirthHourRow:
     four_pillars: tuple[str, str, str, str] | None = None
     try:
@@ -144,17 +180,24 @@ def _compute_row(
         heluo_hexagram=heluo_hexagram,
         heluo_yuan_tang=heluo_yuan_tang,
         chenggu_weight_text=chenggu_weight_text,
+        western_ascendant_signs=western_ascendant_signs,
     )
 
 
-def compare_birth_hours(birth: BirthData) -> tuple[BirthHourRow, ...]:
+def compare_birth_hours(
+    birth: BirthData, *, ephemeris_path: str | Path | None = None
+) -> tuple[BirthHourRow, ...]:
     """Build comparison rows for all 13 slots on birth's civil date and place."""
     if not isinstance(birth, BirthData):
         raise ValueError("birth must be a BirthData.")
 
     current_index = slot_index_for_hour(birth.local_datetime.hour)
     birth_date = birth.local_datetime.date()
-    rows: list[BirthHourRow] = []
+    zone = ZoneInfo(birth.place.timezone)
+    pending: list[
+        tuple[BirthHourSlot, None, bool, Literal["nonexistent"], None, None]
+        | tuple[BirthHourSlot, BirthData, bool, TimeStatus, int | None, tuple[datetime, datetime]]
+    ] = []
 
     for slot in BIRTH_HOUR_SLOTS:
         is_current = slot.index == current_index
@@ -171,7 +214,7 @@ def compare_birth_hours(birth: BirthData) -> tuple[BirthHourRow, ...]:
             try:
                 slot_birth = BirthData(slot_local, birth.place, birth.gender)
             except calendar_rules.NonexistentTimeError:
-                rows.append(_nonexistent_row(slot))
+                pending.append((slot, None, False, "nonexistent", None, None))
                 continue
             except calendar_rules.AmbiguousTimeError:
                 slot_birth = BirthData(slot_local, birth.place, birth.gender, fold=0)
@@ -181,6 +224,41 @@ def compare_birth_hours(birth: BirthData) -> tuple[BirthHourRow, ...]:
                 time_status = "ok"
                 fold = None
 
+        pending.append(
+            (slot, slot_birth, is_current, time_status, fold, _slot_utc_bounds(birth_date, slot, zone))
+        )
+
+    asc_by_utc: dict[datetime, str | None] = {}
+    if ephemeris_path is not None:
+        unique_instants = tuple(
+            dict.fromkeys(
+                instant
+                for _, _, _, status, _, bounds in pending
+                if status != "nonexistent" and bounds is not None
+                for instant in bounds
+            )
+        )
+        try:
+            signs = western.placidus_ascendant_signs(
+                unique_instants, birth.place, ephemeris_path=ephemeris_path
+            )
+        except ValueError:
+            asc_by_utc = {}
+        else:
+            asc_by_utc = dict(zip(unique_instants, signs, strict=True))
+
+    rows: list[BirthHourRow] = []
+    for slot, slot_birth, is_current, time_status, fold, bounds in pending:
+        if slot_birth is None or bounds is None:
+            rows.append(_nonexistent_row(slot))
+            continue
+        start_sign = asc_by_utc.get(bounds[0])
+        end_sign = asc_by_utc.get(bounds[1])
+        ascendant_signs = (
+            (start_sign, end_sign)
+            if start_sign is not None and end_sign is not None
+            else None
+        )
         rows.append(
             _compute_row(
                 slot,
@@ -188,6 +266,7 @@ def compare_birth_hours(birth: BirthData) -> tuple[BirthHourRow, ...]:
                 is_current=is_current,
                 time_status=time_status,
                 fold=fold,
+                western_ascendant_signs=ascendant_signs,
             )
         )
 
