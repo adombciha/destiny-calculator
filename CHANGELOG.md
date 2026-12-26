@@ -6,6 +6,7 @@
 
 ### Added
 
+- 「出生時辰對照」新增「西洋上升星座」欄，列出每個時段起點至終點的回歸黃道 Placidus 上升星座（同星座顯示單一星座，跨星座顯示「雙子 → 巨蟹」）。`western.py` 抽出 `_placidus_houses()` 並新增 `placidus_ascendant_signs()`；`birth_hours.compare_birth_hours()` 新增選用參數 `ephemeris_path`，在單一星曆連線內批次計算去重後的起訖時刻並處理夏令時間跳過／重複與 2099-12-31 晚子跨年邊界。缺少 `swisseph`／星曆檔或高緯度宮位無解時，只有該欄顯示「無法計算」，不影響四柱、紫微、河洛與稱骨；`nonexistent` 列顯示「—」。不改動匯出 JSON 格式（#47 第二部分）。
 - 結果頁分頁上方新增預設摺疊的「出生時辰對照」面板：展開後才以 `destiny_calculator.birth_hours.compare_birth_hours()` 計算同一民用日期與出生地的 13 個時段（早子 00:00–01:00 至晚子 23:00–24:00），並列四柱、紫微命宮干支、命宮主星、五行局、河洛先天卦與稱骨重量。表格只供比對差異，不判斷或校正時辰；不改動匯出 JSON 格式，也不依賴星曆或可選套件（#47 第一部分）。
 - 「運限時間軸」的「接下來的換運日期」新增 `.ics` 行事曆檔下載：篩選後有項目時顯示「下載行事曆檔（.ics）」，由純標準庫模組 `destiny_calculator.ics.export_transitions_ics()` 產生 RFC 5545 UTF-8 內容（UTC `DTSTART`、無 `TZID`／`VALARM`／`DTEND`、`TRANSP:TRANSPARENT`、75 位元組折行、雜湊 `UID`），標題只含系統與區段名稱、不含出生資料，按鈕旁提醒匯入雲端行事曆後內容由該服務保管；不改動匯出 JSON 格式（#50 第二部分）。
 - 「運限時間軸」新增「接下來的換運日期」清單：把既有六個運限系統在未來 1／3／10 年（預設 1 年，上限 2099-12-31）的區段交接時刻依時間由近到遠排列，可依系統勾選並切換是否包含流年、次運等較短期間，按該列的「查看」可把整份報告移到該交接時刻。新增 `systems.TIMING_SYSTEMS` 與 `timing.upcoming_transitions()`，不改動匯出 JSON 格式（#50 第一部分）。
