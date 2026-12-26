@@ -7,6 +7,7 @@ import streamlit as st
 
 from app_ui.classic import format_time, timing_label
 from app_ui.theme import render_plate_header
+from destiny_calculator.ics import export_transitions_ics, transition_change_text
 from destiny_calculator.systems import TIMING_LEVELS, TIMING_SYSTEMS
 from destiny_calculator.timing import TimingPeriod, TimingTransition, upcoming_transitions
 
@@ -16,8 +17,8 @@ DEFAULT_YEARS = 1
 YEARS_KEY = "upcoming_years"
 MINOR_KEY = "upcoming_include_minor"
 SYSTEM_KEY_PREFIX = "upcoming_sys_"
+ICS_DOWNLOAD_KEY = "upcoming_ics"
 
-_EMPTY_PREVIOUS = {"bazi": "尚未起運", "ziwei": "童限"}
 _COL_WIDTHS = (1.8, 1.3, 2.8, 0.8, 0.7)
 
 
@@ -34,12 +35,7 @@ def available_systems(
 
 
 def change_text(transition: TimingTransition) -> str:
-    before = (
-        _EMPTY_PREVIOUS.get(transition.method, "無")
-        if transition.previous is None
-        else timing_label(transition.previous)
-    )
-    return f"{before} → {timing_label(transition.following)}"
+    return transition_change_text(transition, label_for=timing_label)
 
 
 def render(
@@ -94,6 +90,20 @@ def render(
         )
 
         if result.transitions:
+            dl_col, note_col = st.columns((1.2, 2.8), vertical_alignment="center")
+            dl_col.download_button(
+                "下載行事曆檔（.ics）",
+                export_transitions_ics(result.transitions, label_for=timing_label),
+                file_name=f"destiny-upcoming-{query.date().isoformat()}-{years}y.ics",
+                mime="text/calendar; charset=utf-8",
+                key=ICS_DOWNLOAD_KEY,
+                on_click="ignore",
+                width="stretch",
+            )
+            note_col.caption(
+                f"共 {len(result.transitions)} 筆，與下方清單相同，標題僅含系統與區段名稱、不含出生資料。"
+                "提醒：匯入 Google、Apple 等雲端行事曆後，內容將由該服務保管。"
+            )
             header = st.columns(_COL_WIDTHS)
             for col, title in zip(header, ("日期時間", "系統", "區段變化", "距離查詢日", "操作")):
                 col.caption(title)
