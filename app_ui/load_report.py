@@ -17,7 +17,7 @@ MAX_REPORT_BYTES = 10 * 1024 * 1024
 ROUND_KEY = "load_report_round"
 RESULT_KEY = "load_report_result"  # a LoadedReport, or the reason a file was refused
 _SCHEMAS = ("destiny-report-v1", "destiny-report-v2")
-_BAD_VALUE = (KeyError, TypeError, ValueError, OverflowError)
+_BAD_VALUE = (KeyError, TypeError, ValueError, OverflowError, OSError)
 
 
 @dataclass(frozen=True, slots=True)
@@ -48,7 +48,8 @@ def _resolve(resolve: Callable, fold: object) -> tuple:
 
 
 def _place(raw: dict) -> BirthPlace:
-    # The form allows 100 characters. Check first: a very long zone name raises OSError in zoneinfo.
+    # The form allows 100 characters. Check first; multibyte names within 100 chars can still
+    # raise OSError in zoneinfo, so get_timezone and _BAD_VALUE also catch OSError.
     if len(raw["name"]) > 100 or len(raw["timezone"]) > 100:
         raise ValueError("Place name or time zone is too long.")
     # Validate the raw values first: float() would accept booleans and strings.
@@ -141,6 +142,15 @@ def _occurrence(fold: int | None) -> str:
     return "" if fold is None else f"（重複時刻的{_fold_label(fold)}）"
 
 
+def _matches_query(state, loaded: LoadedReport) -> bool:
+    return (
+        not state["use_now"]
+        and state.get("query_date") == loaded.query.date()
+        and state.get("query_time") == loaded.query.time().replace(fold=0)
+        and state.get("query_fold") == _fold_label(loaded.query_fold)
+    )
+
+
 def render() -> None:
     """The file picker, and what the last chosen file filled in."""
     state = st.session_state
@@ -172,6 +182,6 @@ def render() -> None:
         return
     st.text(f"報告的查詢時間：{loaded.query:%Y-%m-%d %H:%M:%S}{_occurrence(loaded.query_fold)}")
     query_key = f"load_report_query_{round_}"
-    if state.get(query_key) and state["use_now"]:
-        state[query_key] = False  # 「使用目前時間」 was ticked afterwards
+    if state.get(query_key) and not _matches_query(state, loaded):
+        state[query_key] = False  # query time was changed afterwards
     st.checkbox("也用報告當時的查詢時間", key=query_key, on_change=_toggle_query, args=(query_key, loaded))

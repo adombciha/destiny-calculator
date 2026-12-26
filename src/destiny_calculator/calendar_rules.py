@@ -55,7 +55,7 @@ def get_timezone(name: str) -> ZoneInfo:
         raise ValueError("Time zone must be a nonempty IANA name.")
     try:
         return ZoneInfo(name)
-    except (ZoneInfoNotFoundError, ValueError) as error:
+    except (ZoneInfoNotFoundError, ValueError, OSError) as error:
         raise ValueError(f"Unknown or unavailable IANA time zone: {name}") from error
 
 

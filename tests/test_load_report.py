@@ -126,6 +126,7 @@ class ReadReportTests(unittest.TestCase):
             "time not a string": birth(local_datetime=2000),
             "unknown zone": place(timezone="Mars/Olympus"),
             "overlong zone": place(timezone="x" * 10_000),
+            "multibyte 100-char zone": place(timezone="中" * 90),
             "latitude 91": place(latitude=91),
             "latitude NaN": place(latitude=float("nan")),
             "latitude bool": place(latitude=True),
@@ -199,6 +200,7 @@ class ReadReportTests(unittest.TestCase):
             "longitude inf": place(longitude=float("inf")),
             "longitude bool": place(longitude=False),
             "sentinel timezone": place(timezone=sentinel),
+            "multibyte overlong zone": place(timezone="中" * 90),
             "missing gender": birth(gender=...),
             "sentinel gender": birth(gender=sentinel),
             "birth microseconds": birth(local_datetime="2000-08-16T04:00:00.123456"),
@@ -330,6 +332,7 @@ class LoadReportAppTests(unittest.TestCase):
             "missing birth data": edited(good, birth=...),
             "date out of range": edited(good, "birth", local_datetime="1899-12-31T04:00:00"),
             "wrong time zone": edited(good, "birth", "place", timezone="Mars/Olympus"),
+            "multibyte overlong zone": edited(good, "birth", "place", timezone="中" * 90),
             "too large": good,
         }
         for name, data in cases.items():
@@ -444,6 +447,36 @@ class LoadReportAppTests(unittest.TestCase):
         report = self.submit(app).session_state["report"]
         self.assertEqual(report.charts["bazi"].year.gan_zhi, original.charts["bazi"].year.gan_zhi)
         self.assertEqual(report.charts["bazi"].hour.gan_zhi, original.charts["bazi"].hour.gan_zhi)
+
+    def test_multibyte_overlong_zone_after_valid_load_replaces_success(self):
+        bad_zone = "中" * 90
+        app = self.load(self.new_app(), demo_report())
+        self.assertTrue(app.success)
+        bad = edited(demo_report(), "birth", "place", timezone=bad_zone)
+        app = self.load(app, bad)
+        self.assertFalse(app.exception)
+        self.assertFalse(app.success)
+        self.assertEqual(len(app.error), 1)
+        self.assertIn("表單內容沒有變更", app.error[0].value)
+        self.assertNotIn(bad_zone, app.error[0].value)
+        self.assertNotIn("File name too long", app.error[0].value)
+
+    def test_query_box_unchecks_when_query_time_changes(self):
+        app = self.submit(self.new_app())
+        app = self.load(app, manual_report(manual_birth()))
+        app = self.query_box(app).check().run()
+        self.assertTrue(self.query_box(app).value)
+
+        next_month = next(b for b in app.button if "下一農曆月" in b.label)
+        app = next_month.click().run()
+        self.assertFalse(app.exception)
+        self.assertFalse(self.query_box(app).value)
+
+        app = self.query_box(app).check().run()
+        self.assertTrue(self.query_box(app).value)
+        app.date_input(key="query_date").set_value(date(2020, 11, 2)).run()
+        self.assertFalse(app.exception)
+        self.assertFalse(self.query_box(app).value)
 
 
 if __name__ == "__main__":
