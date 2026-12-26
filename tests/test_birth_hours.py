@@ -810,6 +810,191 @@ class BirthHoursTests(unittest.TestCase):
         self.assertIsNotNone(sj_rows[1].western_ascendant_signs)
         self.assertEqual(sj_rows[0].western_ascendant_signs[1], sj_rows[1].western_ascendant_signs[0])
 
+    @unittest.skipUnless(HAS_WESTERN, "Install the western extra and pinned ephemeris data.")
+    def test_western_ascendant_deduplicates_calls_and_isolates_partial_boundary_failures(self):
+        from destiny_calculator.birth_hours import BirthHourRow, compare_birth_hours
+
+        taipei = get_city("臺北")
+        demo = BirthData(datetime(2000, 8, 16, 4, 0), taipei, "female")
+
+        # Omitting ephemeris_path never calls placidus_ascendant_signs.
+        with patch.object(
+            western,
+            "placidus_ascendant_signs",
+            side_effect=AssertionError("must not be called without ephemeris_path"),
+        ):
+            no_ephem = compare_birth_hours(demo)
+        self.assertTrue(all(r.western_ascendant_signs is None for r in no_ephem))
+
+        # A normal day calls placidus_ascendant_signs exactly once with 14 ordered UTC instants.
+        real_signs = western.placidus_ascendant_signs
+        with patch.object(western, "placidus_ascendant_signs", wraps=real_signs) as spy:
+            str_rows = compare_birth_hours(demo, ephemeris_path=str(EPHEMERIS))
+        self.assertEqual(spy.call_count, 1)
+        instants, called_place = spy.call_args.args
+        self.assertEqual(called_place, taipei)
+        self.assertEqual(len(instants), 14)
+        self.assertTrue(all(dt.tzinfo is UTC for dt in instants))
+        self.assertEqual(list(instants), sorted(set(instants)))
+        self.assertEqual(spy.call_args.kwargs["ephemeris_path"], str(EPHEMERIS))
+
+        # Verify partial failure: failing the shared 03:00 boundary clears only 丑 and 寅.
+        target_0300 = datetime(2000, 8, 15, 19, 0, tzinfo=UTC)
+        with patch.object(
+            western,
+            "placidus_ascendant_signs",
+            side_effect=lambda seq, place, *, ephemeris_path: tuple(
+                None if dt == target_0300 else sign
+                for dt, sign in zip(
+                    seq,
+                    real_signs(seq, place, ephemeris_path=ephemeris_path),
+                    strict=True,
+                )
+            ),
+        ):
+            partial_rows = compare_birth_hours(demo, ephemeris_path=EPHEMERIS)
+        for row in partial_rows:
+            if row.slot.index in (1, 2):
+                self.assertIsNone(row.western_ascendant_signs)
+            else:
+                self.assertIsNotNone(row.western_ascendant_signs)
+                self.assertEqual(row.western_ascendant_signs, str_rows[row.slot.index].western_ascendant_signs)
+        if HAS_UI:
+            formatted = birth_hours_ui.table_rows(partial_rows)
+            self.assertEqual(formatted[1]["西洋上升星座"], "無法計算")
+            self.assertEqual(formatted[2]["西洋上升星座"], "無法計算")
+            self.assertNotEqual(formatted[0]["西洋上升星座"], "無法計算")
+            self.assertNotEqual(formatted[3]["西洋上升星座"], "無法計算")
+
+        # Failing only the final 24:00 boundary clears only 晚子.
+        target_2400 = datetime(2000, 8, 16, 16, 0, tzinfo=UTC)
+        with patch.object(
+            western,
+            "placidus_ascendant_signs",
+            side_effect=lambda seq, place, *, ephemeris_path: tuple(
+                None if dt == target_2400 else sign
+                for dt, sign in zip(
+                    seq,
+                    real_signs(seq, place, ephemeris_path=ephemeris_path),
+                    strict=True,
+                )
+            ),
+        ):
+            tail_fail = compare_birth_hours(demo, ephemeris_path=EPHEMERIS)
+        self.assertIsNone(tail_fail[12].western_ascendant_signs)
+        self.assertTrue(all(r.western_ascendant_signs is not None for r in tail_fail[:12]))
+
+        # Spring-forward nonexistent Early Zi skips 00:00 and passes 13 unique instants.
+        spring_birth = BirthData(datetime(1974, 4, 1, 12, 0), taipei, "female")
+        with patch.object(western, "placidus_ascendant_signs", wraps=real_signs) as spring_spy:
+            spring_rows = compare_birth_hours(spring_birth, ephemeris_path=EPHEMERIS)
+        self.assertEqual(spring_spy.call_count, 1)
+        spring_instants = spring_spy.call_args.args[0]
+        self.assertEqual(len(spring_instants), 13)
+        self.assertEqual(spring_rows[0].time_status, "nonexistent")
+        self.assertIsNone(spring_rows[0].western_ascendant_signs)
+
+        # BirthHourRow defaults western_ascendant_signs to None.
+        base = str_rows[0]
+        defaulted = BirthHourRow(
+            slot=base.slot,
+            is_current=base.is_current,
+            time_status=base.time_status,
+            birth=base.birth,
+            fold=base.fold,
+            four_pillars=base.four_pillars,
+            ziwei_ming_gan_zhi=base.ziwei_ming_gan_zhi,
+            ziwei_major_stars=base.ziwei_major_stars,
+            ziwei_five_elements_class=base.ziwei_five_elements_class,
+            heluo_hexagram=base.heluo_hexagram,
+            heluo_yuan_tang=base.heluo_yuan_tang,
+            chenggu_weight_text=base.chenggu_weight_text,
+        )
+        self.assertIsNone(defaulted.western_ascendant_signs)
+
+        # Nonexistent rows always format as DASH even if western_ascendant_signs were populated.
+        if HAS_UI:
+            self.assertEqual(birth_hours_ui._format_ascendant(None), "無法計算")
+            self.assertEqual(birth_hours_ui._format_ascendant(("雙子", "雙子")), "雙子")
+            self.assertEqual(birth_hours_ui._format_ascendant(("雙子", "巨蟹")), "雙子 → 巨蟹")
+            fake_nonexistent = replace(
+                spring_rows[0], western_ascendant_signs=("雙子", "巨蟹")
+            )
+            self.assertEqual(birth_hours_ui.table_rows((fake_nonexistent,))[0]["西洋上升星座"], "—")
+
+    @unittest.skipUnless(HAS_WESTERN, "Install the western extra and pinned ephemeris data.")
+    def test_western_ascendant_midday_dst_gap_30min_jump_midnight_and_late_zi_fold1(self):
+        from destiny_calculator.birth_hours import _slot_boundary_utc, compare_birth_hours
+
+        # Mid-day nonexistent slot: Europe/Dublin 2024-03-31 jumps 01:00 -> 02:00.
+        dublin = BirthPlace("Dublin", 53.35, -6.26, "Europe/Dublin")
+        dublin_rows = compare_birth_hours(
+            BirthData(datetime(2024, 3, 31, 12, 0), dublin, "female"),
+            ephemeris_path=EPHEMERIS,
+        )
+        self.assertEqual(dublin_rows[0].time_status, "ok")
+        self.assertEqual(dublin_rows[1].time_status, "nonexistent")
+        self.assertIsNone(dublin_rows[1].western_ascendant_signs)
+        self.assertEqual(dublin_rows[2].time_status, "ok")
+        self.assertEqual(
+            dublin_rows[0].western_ascendant_signs[1],
+            self._asc_sign(BirthData(datetime(2024, 3, 31, 2, 0), dublin, "female")),
+        )
+        self.assertEqual(
+            dublin_rows[2].western_ascendant_signs[0],
+            self._asc_sign(BirthData(datetime(2024, 3, 31, 3, 0), dublin, "female")),
+        )
+        if HAS_UI:
+            dublin_table = birth_hours_ui.table_rows(dublin_rows)
+            self.assertEqual(dublin_table[1]["西洋上升星座"], "—")
+            self.assertNotIn(dublin_table[0]["西洋上升星座"], ("—", "無法計算"))
+            self.assertNotIn(dublin_table[2]["西洋上升星座"], ("—", "無法計算"))
+
+        # 30-minute spring-forward inside 丑: Australia/Lord_Howe 2024-10-06 (02:00 -> 02:30).
+        lord_howe = BirthPlace("Lord Howe", -31.55, 159.08, "Australia/Lord_Howe")
+        jump_utc = _slot_boundary_utc(
+            datetime(2024, 10, 6, 2, 0), ZoneInfo(lord_howe.timezone)
+        )
+        self.assertEqual(jump_utc, datetime(2024, 10, 5, 15, 30, tzinfo=UTC))
+        lh_rows = compare_birth_hours(
+            BirthData(datetime(2024, 10, 6, 12, 0), lord_howe, "female"),
+            ephemeris_path=EPHEMERIS,
+        )
+        self.assertTrue(all(r.time_status == "ok" for r in lh_rows))
+        self.assertTrue(all(r.western_ascendant_signs is not None for r in lh_rows))
+        for prev_row, next_row in zip(lh_rows, lh_rows[1:]):
+            self.assertEqual(prev_row.western_ascendant_signs[1], next_row.western_ascendant_signs[0])
+
+        # Midnight spring-forward: America/Havana 2024-03-10 (00:00 -> 01:00).
+        havana = BirthPlace("Havana", 23.11, -82.36, "America/Havana")
+        hav_eve = compare_birth_hours(
+            BirthData(datetime(2024, 3, 9, 12, 0), havana, "female"),
+            ephemeris_path=EPHEMERIS,
+        )
+        hav_day = compare_birth_hours(
+            BirthData(datetime(2024, 3, 10, 12, 0), havana, "female"),
+            ephemeris_path=EPHEMERIS,
+        )
+        self.assertEqual(hav_day[0].time_status, "nonexistent")
+        self.assertIsNone(hav_day[0].western_ascendant_signs)
+        hav_0100 = self._asc_sign(BirthData(datetime(2024, 3, 10, 1, 0), havana, "female"))
+        self.assertEqual(hav_eve[12].western_ascendant_signs[1], hav_0100)
+        self.assertEqual(hav_day[1].western_ascendant_signs[0], hav_0100)
+
+        # Birth on fold=1 of ambiguous Late Zi: row keeps fold=1 while ascendant boundary uses fold=0.
+        taipei = get_city("臺北")
+        late_fold1 = BirthData(datetime(1974, 9, 30, 23, 30), taipei, "female", fold=1)
+        tp_rows = compare_birth_hours(late_fold1, ephemeris_path=EPHEMERIS)
+        self.assertEqual((tp_rows[12].time_status, tp_rows[12].fold), ("ambiguous", 1))
+        self.assertEqual(
+            tp_rows[12].western_ascendant_signs,
+            (
+                self._asc_sign(BirthData(datetime(1974, 9, 30, 23, 0), taipei, "female", fold=0)),
+                self._asc_sign(BirthData(datetime(1974, 10, 1, 0, 0), taipei, "female")),
+            ),
+        )
+        self.assertEqual(tp_rows[11].western_ascendant_signs[1], tp_rows[12].western_ascendant_signs[0])
+
 
 @unittest.skipUnless(HAS_UI, "Install the ui extra to run interface tests.")
 class BirthHoursAppTests(unittest.TestCase):
@@ -1040,6 +1225,32 @@ class BirthHoursAppTests(unittest.TestCase):
             self.assertTrue((polar_df["西洋上升星座"] == "無法計算").all())
             for col in EXPECTED_COLUMNS[2:-1]:
                 self.assertFalse((polar_df[col] == "無法計算").any(), col)
+
+    def test_app_wires_ephemeris_path_and_caption_explains_western_ascendant(self):
+        from destiny_calculator.birth_hours import compare_birth_hours
+
+        app = self._new_app()
+        app.button(key="submit_birth").click().run()
+        app.session_state["birth_hours_open"] = True
+        app.run()
+        self.assertFalse(app.exception)
+        panel = self._expander(app)
+        captions = "\n".join(c.value for c in panel.caption)
+        self.assertIn("西洋上升星座", captions)
+        self.assertIn("Placidus", captions)
+
+        df = panel.dataframe[0].value
+        if HAS_WESTERN:
+            demo = BirthData(datetime(2000, 8, 16, 4, 0), get_city("臺北"), "female")
+            expected = birth_hours_ui.table_rows(
+                compare_birth_hours(demo, ephemeris_path=EPHEMERIS)
+            )
+            expected_col = [row["西洋上升星座"] for row in expected]
+            self.assertEqual(list(df["西洋上升星座"]), expected_col)
+            self.assertTrue(any("→" in cell for cell in expected_col))
+            self.assertTrue(any("→" not in cell for cell in expected_col))
+        else:
+            self.assertTrue((df["西洋上升星座"] == "無法計算").all())
 
 
 if __name__ == "__main__":

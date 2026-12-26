@@ -256,3 +256,100 @@ class WesternTests(unittest.TestCase):
             placidus_ascendant_signs((), taipei, ephemeris_path=EPHEMERIS),
             (),
         )
+
+    def test_placidus_ascendant_signs_non_utc_wraparound_single_session_and_invalid_geometry(self):
+        from datetime import date, timedelta, timezone, tzinfo
+        from zoneinfo import ZoneInfo
+        import swisseph as swe
+
+        from destiny_calculator import western
+
+        class _NoOffsetTz(tzinfo):
+            def utcoffset(self, dt):
+                return None
+
+            def dst(self, dt):
+                return None
+
+            def tzname(self, dt):
+                return "NONE"
+
+        taipei = get_city("臺北")
+        utc_instants = (
+            datetime(2000, 8, 15, 20, 0, tzinfo=UTC),
+            datetime(2000, 8, 16, 4, 0, tzinfo=UTC),
+        )
+        mixed_aware = (
+            datetime(2000, 8, 16, 4, 0, tzinfo=timezone(timedelta(hours=8))),
+            datetime(2000, 8, 16, 0, 0, tzinfo=ZoneInfo("America/New_York")),
+        )
+        swe.set_ephe_path("/missing")
+        swe.set_delta_t_userdef(1.0)
+        real_verified = western._verified_files
+        with patch.object(western, "_verified_files", wraps=real_verified) as verified_spy:
+            expected = placidus_ascendant_signs(utc_instants, taipei, ephemeris_path=EPHEMERIS)
+            from_mixed = placidus_ascendant_signs(
+                mixed_aware, taipei, ephemeris_path=str(EPHEMERIS)
+            )
+        self.assertEqual(from_mixed, expected)
+        # Two calls -> _verified_files called once per call, not once per instant.
+        self.assertEqual(verified_spy.call_count, 2)
+
+        with TemporaryDirectory() as folder:
+            with self.assertRaisesRegex(ValueError, "Missing ephemeris"):
+                placidus_ascendant_signs(utc_instants, taipei, ephemeris_path=folder)
+
+        for bad_instant in (
+            datetime(2000, 8, 16, 4, 0, tzinfo=_NoOffsetTz()),
+            date(2000, 8, 16),
+            "2000-08-16T04:00:00Z",
+            None,
+        ):
+            with self.subTest(bad_instant=bad_instant), self.assertRaises(ValueError):
+                placidus_ascendant_signs([bad_instant], taipei, ephemeris_path=EPHEMERIS)
+
+        # Invalid cusp geometries, non-finite angles, and wraparound at 360 / -1e-15.
+        even_cusps = tuple(float(i * 30) for i in range(12))
+        cases = (
+            (even_cusps[:11], (10.0, 90.0)),
+            (even_cusps, (10.0,)),
+            (even_cusps, (float("nan"), 90.0)),
+            ((float("inf"),) + even_cusps[1:], (10.0, 90.0)),
+            (even_cusps, (360.0, 90.0)),
+            (even_cusps, (-1e-15, 90.0)),
+            (even_cusps, (-1e-12, 90.0)),
+        )
+        with patch("swisseph.houses", side_effect=list(cases)):
+            result = placidus_ascendant_signs(
+                [utc_instants[0]] * len(cases), taipei, ephemeris_path=EPHEMERIS
+            )
+        self.assertEqual(result, (None, None, None, None, "牡羊", "牡羊", "雙魚"))
+
+        # Non-finite julian_days on only one instant degrades only that slot.
+        real_jd = western.julian_days
+        jd_calls = 0
+
+        def flaky_jd(swe_mod, utc):
+            nonlocal jd_calls
+            jd_calls += 1
+            if jd_calls == 1:
+                raise ValueError("bad jd")
+            return real_jd(swe_mod, utc)
+
+        with patch.object(western, "julian_days", side_effect=flaky_jd):
+            partial = placidus_ascendant_signs(utc_instants, taipei, ephemeris_path=EPHEMERIS)
+        self.assertEqual(partial, (None, expected[1]))
+
+        # If _house raises after _placidus_houses succeeds, calculate_western still clears all house fields.
+        with patch.object(western, "_house", side_effect=ValueError("bad house")):
+            degraded = calculate_western(self.birth, ephemeris_path=EPHEMERIS)
+        self.assertEqual(degraded.house_status, "unavailable")
+        self.assertEqual(
+            degraded.house_error,
+            "Placidus houses are unavailable for this birth location and time.",
+        )
+        self.assertIsNone(degraded.house_cusps)
+        self.assertIsNone(degraded.ascendant)
+        self.assertIsNone(degraded.midheaven)
+        self.assertTrue(all(p.house is None for p in degraded.planets))
+
