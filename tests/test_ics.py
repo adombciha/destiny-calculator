@@ -578,5 +578,414 @@ class UpcomingIcsAppTests(unittest.TestCase):
         self.assertIsNone(self._find_download_button(tab_none, upcoming.ICS_DOWNLOAD_KEY))
 
 
+class IcsEdgeCaseTests(unittest.TestCase):
+    def test_year_boundary_cross_midnight_offsets_and_microsecond_truncation(self):
+        from destiny_calculator.ics import export_transitions_ics
+
+        gen = datetime(2026, 1, 1, tzinfo=UTC)
+        cases = (
+            (datetime(2099, 12, 31, 23, 0, tzinfo=ZoneInfo("America/New_York")), "21000101T040000Z"),
+            (datetime(2026, 1, 1, 0, 0, tzinfo=ZoneInfo("Asia/Kolkata")), "20251231T183000Z"),
+            (datetime(2026, 1, 1, 0, 30, tzinfo=ZoneInfo("Pacific/Chatham")), "20251231T104500Z"),
+            (datetime(2026, 12, 31, 23, 0, tzinfo=ZoneInfo("America/St_Johns")), "20270101T023000Z"),
+            (datetime(2026, 10, 28, 12, 0, 59, 999999, tzinfo=ZoneInfo("Asia/Taipei")), "20261028T040059Z"),
+        )
+        items = [
+            TimingTransition("heluo", 1, dt, None, TimingPeriod("heluo", 1, f"段{i}", dt, dt + timedelta(days=1)), 0)
+            for i, (dt, _) in enumerate(cases)
+        ]
+        _, events = _parse_ics(self, export_transitions_ics(items, generated_at=gen))
+        self.assertEqual([ev["DTSTART"] for ev in events], [expected for _, expected in cases])
+
+        # Default generated_at=None uses current UTC time truncated to seconds.
+        before = datetime.now(UTC).replace(microsecond=0)
+        raw_default = export_transitions_ics((items[0],))
+        after = datetime.now(UTC).replace(microsecond=0)
+        _, default_events = _parse_ics(self, raw_default)
+        dtstamp = _parse_ics_utc(default_events[0]["DTSTAMP"])
+        self.assertGreaterEqual(dtstamp, before)
+        self.assertLessEqual(dtstamp, after)
+
+    def test_utf8_folding_exact_boundaries_and_four_byte_characters(self):
+        from destiny_calculator.ics import export_transitions_ics
+
+        gen = datetime(2026, 1, 1, tzinfo=UTC)
+        t0 = datetime(2027, 1, 1, tzinfo=UTC)
+        t1 = datetime(2028, 1, 1, tzinfo=UTC)
+
+        # Prefix "SUMMARY:" (8) + "S" (1) + "：" (3) = 12 UTF-8 bytes.
+        def summary_physical_lines(label: str) -> list[str]:
+            tr = TimingTransition("bazi", 1, t0, None, TimingPeriod("bazi", 1, label, t0, t1), 0)
+            raw = export_transitions_ics((tr,), generated_at=gen, system_name_for=lambda _: "S")
+            _parse_ics(self, raw)
+            phys = raw[:-2].split("\r\n")
+            start = next(i for i, line in enumerate(phys) if line.startswith("SUMMARY:"))
+            group = [phys[start]]
+            for line in phys[start + 1 :]:
+                if line.startswith(" "):
+                    group.append(line)
+                else:
+                    break
+            return group
+
+        exact_75 = summary_physical_lines("a" * 63)
+        self.assertEqual(len(exact_75), 1)
+        self.assertEqual(len(exact_75[0].encode("utf-8")), 75)
+
+        exact_76 = summary_physical_lines("a" * 64)
+        self.assertEqual(len(exact_76), 2)
+        self.assertEqual(len(exact_76[0].encode("utf-8")), 75)
+        self.assertEqual(exact_76[1], " a")
+
+        # 12 + 1 + 20*3 = 73 bytes; adding one 3-byte CJK char crosses 75 -> fold before it.
+        cjk_boundary = "a" + "運" * 21
+        cjk_lines = summary_physical_lines(cjk_boundary)
+        self.assertEqual(len(cjk_lines), 2)
+        self.assertEqual(len(cjk_lines[0].encode("utf-8")), 73)
+        self.assertEqual(cjk_lines[1], " 運")
+
+        # 4-byte UTF-8 characters straddling byte 75 across 3+ physical lines.
+        four_byte_label = "𠀀" * 60
+        tr_4b = TimingTransition("bazi", 1, t0, None, TimingPeriod("bazi", 1, four_byte_label, t0, t1), 0)
+        raw_4b = export_transitions_ics((tr_4b,), generated_at=gen, system_name_for=lambda _: "S")
+        _, ev_4b = _parse_ics(self, raw_4b)
+        self.assertGreaterEqual(len(summary_physical_lines(four_byte_label)), 4)
+        self.assertEqual(_unescape_ics_text(ev_4b[0]["SUMMARY"]), f"S：{four_byte_label}")
+
+    def test_description_injection_control_chars_and_custom_callbacks(self):
+        from destiny_calculator.ics import (
+            default_period_label,
+            default_system_name,
+            export_transitions_ics,
+            transition_change_text,
+        )
+
+        gen = datetime(2026, 1, 1, tzinfo=UTC)
+        t0 = datetime(2026, 6, 1, tzinfo=UTC)
+        t1 = datetime(2027, 1, 1, tzinfo=UTC)
+        t2 = datetime(2028, 1, 1, tzinfo=UTC)
+
+        bad_controls = "".join(chr(c) for c in (*range(0x00, 0x09), 0x0B, 0x0C, *range(0x0E, 0x20), 0x7F))
+        prev_label = f"前段{bad_controls}\t保留\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nSUMMARY:INJECTED"
+        prev = TimingPeriod("bazi", 1, prev_label, t0, t1)
+        nxt = TimingPeriod("bazi", 1, "後段", t1, t2)
+        tr = TimingTransition("bazi", 1, t1, prev, nxt, 0)
+
+        raw = export_transitions_ics((tr,), generated_at=gen)
+        _, events = _parse_ics(self, raw)
+        self.assertEqual(len(events), 1)
+        expected_desc = "前段\t保留\nEND:VEVENT\nBEGIN:VEVENT\nSUMMARY:INJECTED → 後段"
+        self.assertEqual(_unescape_ics_text(events[0]["DESCRIPTION"]), expected_desc)
+
+        # Custom callbacks returning RFC 5545 special chars are escaped in both SUMMARY and DESCRIPTION.
+        _, cb_events = _parse_ics(
+            self,
+            export_transitions_ics(
+                (tr,),
+                generated_at=gen,
+                system_name_for=lambda _: "系統;名,\\換\r\n行",
+                label_for=lambda p: f"[{p.label[:2]};,\\n]",
+            ),
+        )
+        self.assertEqual(_unescape_ics_text(cb_events[0]["SUMMARY"]), "系統;名,\\換\n行：[後段;,\\n]")
+        self.assertEqual(_unescape_ics_text(cb_events[0]["DESCRIPTION"]), "[前段;,\\n] → [後段;,\\n]")
+
+        # Non-positive levels fall back to raw method name.
+        for level in (0, -1):
+            with self.subTest(level=level):
+                bad_lvl = TimingTransition("bazi", level, t1, None, TimingPeriod("bazi", level, "甲", t1, t2), 0)
+                self.assertEqual(default_system_name(bad_lvl), "bazi")
+                _, ev = _parse_ics(self, export_transitions_ics((bad_lvl,), generated_at=gen))
+                self.assertEqual(_unescape_ics_text(ev[0]["SUMMARY"]), "bazi：甲")
+
+        self.assertEqual(default_period_label(TimingPeriod("bazi", 1, "甲子", t1, t2)), "甲子")
+        self.assertEqual(transition_change_text(tr, label_for=lambda p: p.label[:2]), "前段 → 後段")
+
+    def test_vimshottari_label_edge_cases_and_uid_filter_invariance(self):
+        from destiny_calculator.ics import default_period_label, export_transitions_ics
+
+        t1 = datetime(2027, 1, 1, tzinfo=UTC)
+        t2 = datetime(2028, 1, 1, tzinfo=UTC)
+        self.assertEqual(
+            default_period_label(VimshottariPeriod("vimshottari", 2, "Sun / Moon", t1, t2, lords=())),
+            "太陽／月亮",
+        )
+        self.assertEqual(
+            default_period_label(VimshottariPeriod("vimshottari", 2, "ignored", t1, t2, lords=("Sun", "Unknown"))),
+            "太陽／Unknown",
+        )
+        self.assertEqual(
+            default_period_label(TimingPeriod("vimshottari", 2, "Sun/Unknown", t1, t2)),
+            "Sun/Unknown",
+        )
+        self.assertEqual(
+            default_period_label(TimingPeriod("vimshottari", 1, "Rahu", t1, t2)),
+            "羅喉",
+        )
+        self.assertEqual(
+            default_period_label(TimingPeriod("bazi", 1, "Sun/Moon", t1, t2)),
+            "Sun/Moon",
+        )
+
+        # Same real transition gets identical UID regardless of system filter or generated_at.
+        birth = BirthData(datetime(2000, 8, 16, 4), get_city("臺北"), "female")
+        q_local = datetime(2026, 10, 28, 12)
+        q_demo = birth.resolve_query_time(q_local)
+        bazi_p = timeline_periods(calculate_bazi(birth, q_local))
+        ziwei_p = timeline_periods(calculate_ziwei(birth, q_local))
+        heluo_p = timeline_periods(calculate_heluo(birth))
+        res_all = upcoming_transitions(bazi_p + ziwei_p + heluo_p, q_demo, 10, max_level=None, method_order=tuple(TIMING_LEVELS))
+        res_rev = upcoming_transitions(heluo_p + ziwei_p + bazi_p, q_demo, 10, max_level=None, method_order=("heluo", "ziwei", "bazi"))
+        res_zw = upcoming_transitions(ziwei_p, q_demo, 10, max_level=None, method_order=("ziwei",))
+
+        _, ev_all = _parse_ics(self, export_transitions_ics(res_all, generated_at=datetime(2026, 1, 1, tzinfo=UTC)))
+        _, ev_rev = _parse_ics(self, export_transitions_ics(res_rev, generated_at=datetime(2027, 6, 1, tzinfo=UTC)))
+        _, ev_zw = _parse_ics(self, export_transitions_ics(res_zw, generated_at=datetime(2028, 12, 31, tzinfo=UTC)))
+        self.assertTrue(ev_zw)
+        map_all = {(e["DTSTART"], e["SUMMARY"]): e["UID"] for e in ev_all}
+        map_rev = {(e["DTSTART"], e["SUMMARY"]): e["UID"] for e in ev_rev}
+        for e in ev_zw:
+            key = (e["DTSTART"], e["SUMMARY"])
+            self.assertEqual(e["UID"], map_all[key])
+            self.assertEqual(e["UID"], map_rev[key])
+
+        # Three identical synthetic transitions yield three distinct UIDs; first matches single export.
+        dup = TimingTransition("bazi", 1, t1, None, TimingPeriod("bazi", 1, "甲子", t1, t2), 0)
+        _, single_ev = _parse_ics(self, export_transitions_ics((dup,), generated_at=t1))
+        _, triple_ev = _parse_ics(self, export_transitions_ics((dup, dup, dup), generated_at=t1))
+        uids = [e["UID"] for e in triple_ev]
+        self.assertEqual(len(set(uids)), 3)
+        self.assertEqual(uids[0], single_ev[0]["UID"])
+        for uid in uids:
+            self.assertTrue(uid.endswith("@destiny-calculator"))
+
+    def test_additional_validation_errors(self):
+        from datetime import tzinfo
+        from destiny_calculator.ics import export_transitions_ics
+
+        class _NoOffsetTz(tzinfo):
+            def utcoffset(self, dt):
+                return None
+
+            def dst(self, dt):
+                return None
+
+            def tzname(self, dt):
+                return "NONE"
+
+        gen = datetime(2026, 1, 1, tzinfo=UTC)
+        t1 = datetime(2027, 1, 1, tzinfo=UTC)
+        t2 = datetime(2028, 1, 1, tzinfo=UTC)
+        period = TimingPeriod("bazi", 1, "甲子", t1, t2)
+        valid = TimingTransition("bazi", 1, t1, None, period, 0)
+
+        for bad_dt in (date(2027, 1, 1), datetime(2027, 1, 1, tzinfo=_NoOffsetTz()), "2027-01-01T00:00:00Z"):
+            with self.subTest(bad_dt=bad_dt):
+                with self.assertRaises(ValueError):
+                    export_transitions_ics((TimingTransition("bazi", 1, bad_dt, None, period, 0),), generated_at=gen)
+                with self.assertRaises(ValueError):
+                    export_transitions_ics((valid,), generated_at=bad_dt)
+
+        for bad_container in (bytearray(b"abc"), memoryview(b"abc"), {"a": 1}):
+            with self.subTest(bad_container=type(bad_container).__name__):
+                with self.assertRaises(ValueError):
+                    export_transitions_ics(bad_container, generated_at=gen)
+
+        def mixed_gen():
+            yield valid
+            yield period
+
+        with self.assertRaises(ValueError):
+            export_transitions_ics(mixed_gen(), generated_at=gen)
+
+
+@unittest.skipUnless(HAS_UI, "Install the ui extra to run interface tests.")
+class UpcomingIcsEdgeAppTests(unittest.TestCase):
+    def setUp(self):
+        for name, value in (
+            ("login_status", {"claude": False, "codex": False, "agy": False}),
+            ("ollama_models", []),
+        ):
+            patcher = patch(f"app_ui.ai_ask.{name}", return_value=value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def _submit(
+        self,
+        *,
+        birth_date=date(2000, 8, 16),
+        query_date=date(2026, 12, 24),
+        query_time=time(12, 0),
+        manual_place=None,
+    ):
+        app = AppTest.from_file(str(ROOT / "app.py"), default_timeout=30).run()
+        if manual_place is not None:
+            name, lat, lon, tz = manual_place
+            app.selectbox(key="city").set_value("手動地點").run()
+            app.text_input(key="place_name").set_value(name)
+            app.number_input(key="latitude").set_value(lat)
+            app.number_input(key="longitude").set_value(lon)
+            app.text_input(key="timezone").set_value(tz)
+        app.date_input(key="birth_date").set_value(birth_date)
+        app.checkbox(key="use_now").uncheck().run()
+        app.date_input(key="query_date").set_value(query_date)
+        app.time_input(key="query_time").set_value(query_time)
+        app.button(key="submit_birth").click().run()
+        app.session_state["chart_tabs"] = "運限時間軸"
+        return app.run()
+
+    @staticmethod
+    def _timeline_tab(app):
+        return next(tab for tab in app.tabs if tab.label == "運限時間軸")
+
+    @staticmethod
+    def _system_checkboxes(app):
+        return [c for c in app.checkbox if c.key and c.key.startswith(upcoming.SYSTEM_KEY_PREFIX)]
+
+    def _assert_events_match_screen(self, app, payload: str) -> list[dict[str, str]]:
+        tab = self._timeline_tab(app)
+        _, events = _parse_ics(self, payload)
+        row_texts = [t.value for t in tab.text]
+        view_buttons = [b for b in tab.button if b.key and b.key.startswith("upcoming_view_")]
+        self.assertEqual(len(events), len(view_buttons))
+        self.assertTrue(any(f"共 {len(events)} 筆" in c.value for c in tab.caption))
+        tz = app.session_state["report"].query.tzinfo
+        for idx, ev in enumerate(events):
+            local_stamp = _parse_ics_utc(ev["DTSTART"]).astimezone(tz).isoformat(sep=" ", timespec="seconds")
+            self.assertEqual(local_stamp, row_texts[idx * 4])
+            change = row_texts[idx * 4 + 2]
+            self.assertEqual(_unescape_ics_text(ev["DESCRIPTION"]), change)
+            _, following = change.split(" → ", 1)
+            self.assertEqual(_unescape_ics_text(ev["SUMMARY"]), f"{row_texts[idx * 4 + 1]}：{following}")
+        return events
+
+    @staticmethod
+    def _capture_ics_downloads():
+        from contextlib import contextmanager
+        from streamlit.delta_generator import DeltaGenerator
+
+        @contextmanager
+        def _ctx():
+            real = DeltaGenerator.download_button
+            calls: list[tuple[str, str, dict]] = []
+
+            def spy(self_dg, label, data, *args, **kwargs):
+                if kwargs.get("key") == upcoming.ICS_DOWNLOAD_KEY:
+                    calls.append((label, data, kwargs))
+                return real(self_dg, label, data, *args, **kwargs)
+
+            with patch.object(DeltaGenerator, "download_button", new=spy):
+                yield calls
+
+        return _ctx()
+
+    def test_download_button_metadata_full_text_match_and_manual_privacy(self):
+        with self._capture_ics_downloads() as calls:
+            app = self._submit(query_date=date(2026, 12, 24), query_time=time(12, 0))
+            self.assertFalse(app.exception)
+            self.assertTrue(calls)
+            label_1y, data_1y, kw_1y = calls[-1]
+            self.assertEqual(label_1y, "下載行事曆檔（.ics）")
+            self.assertEqual(kw_1y["file_name"], "destiny-upcoming-2026-12-24-1y.ics")
+            self.assertEqual(kw_1y["mime"], "text/calendar; charset=utf-8")
+            self._assert_events_match_screen(app, data_1y)
+
+            app.radio(key=upcoming.YEARS_KEY).set_value(10).run()
+            self.assertFalse(app.exception)
+            _, data_10y, kw_10y = calls[-1]
+            self.assertEqual(kw_10y["file_name"], "destiny-upcoming-2026-12-24-10y.ics")
+            self.assertEqual(kw_10y["mime"], "text/calendar; charset=utf-8")
+            self._assert_events_match_screen(app, data_10y)
+
+            # Manual place: verify a fresh call actually happened and contains no birth data.
+            before = len(calls)
+            app_manual = self._submit(
+                query_date=date(2026, 12, 24),
+                query_time=time(12, 0),
+                manual_place=("秘密地點 99", 40.7128, -74.0060, "America/New_York"),
+            )
+            self.assertFalse(app_manual.exception)
+            app_manual.radio(key=upcoming.YEARS_KEY).set_value(10).run()
+            self.assertFalse(app_manual.exception)
+            self.assertGreater(len(calls), before)
+            manual_payload = calls[-1][1]
+            manual_events = self._assert_events_match_screen(app_manual, manual_payload)
+            self.assertTrue(manual_events)
+            for secret in (
+                "秘密地點 99",
+                "America/New_York",
+                "40.7128",
+                "-74.006",
+                "2000-08-16",
+                "20000816",
+                "female",
+                "性別",
+            ):
+                self.assertNotIn(secret, manual_payload)
+
+    def test_infant_chart_ics_matches_screen_and_omits_birth_date(self):
+        with self._capture_ics_downloads() as calls:
+            app = self._submit(birth_date=date(2026, 12, 1), query_date=date(2026, 12, 24))
+            self.assertFalse(app.exception)
+            app.radio(key=upcoming.YEARS_KEY).set_value(10).run()
+            self.assertFalse(app.exception)
+            self.assertTrue(calls)
+            payload = calls[-1][1]
+            events = self._assert_events_match_screen(app, payload)
+            descriptions = [_unescape_ics_text(ev["DESCRIPTION"]) for ev in events]
+            self.assertTrue(any(d.startswith("尚未起運 → ") for d in descriptions))
+            self.assertTrue(any(d.startswith("童限 → ") for d in descriptions))
+            self.assertNotIn("2026-12-01", payload)
+            self.assertNotIn("20261201", payload)
+
+    @unittest.skipUnless(HAS_WESTERN, "Install western dependencies and ephemeris.")
+    def test_jyotish_and_qizheng_ics_match_screen(self):
+        with self._capture_ics_downloads() as calls:
+            app = self._submit(query_date=date(2026, 12, 24))
+            self.assertFalse(app.exception)
+            app.radio(key=upcoming.YEARS_KEY).set_value(10)
+            app.checkbox(key=upcoming.MINOR_KEY).check()
+            for box in self._system_checkboxes(app):
+                if box.key == f"{upcoming.SYSTEM_KEY_PREFIX}jyotish":
+                    box.check()
+                else:
+                    box.uncheck()
+            app.run()
+            self.assertFalse(app.exception)
+            self.assertTrue(calls)
+            jy_payload = calls[-1][1]
+            jy_events = self._assert_events_match_screen(app, jy_payload)
+            self.assertTrue(jy_events)
+            self.assertTrue(any("／" in _unescape_ics_text(ev["SUMMARY"]) for ev in jy_events))
+            # Check a real Vimshottari period with microseconds >= 500000 truncates rather than rounds.
+            report = app.session_state["report"]
+            high_us = next(
+                (
+                    p
+                    for p in report.charts["jyotish"].periods
+                    if p.level in (2, 3)
+                    and p.starts_at.microsecond >= 500000
+                    and report.query.astimezone(UTC) < p.starts_at.astimezone(UTC) <= upcoming_end(report.query, 10).astimezone(UTC)
+                ),
+                None,
+            )
+            if high_us is not None:
+                expected_utc = high_us.starts_at.astimezone(UTC).replace(microsecond=0).strftime("%Y%m%dT%H%M%SZ")
+                self.assertIn(expected_utc, {ev["DTSTART"] for ev in jy_events})
+
+            # Qizheng with minor periods exercises UTF-8 75-byte folding on real long labels.
+            before = len(calls)
+            for box in self._system_checkboxes(app):
+                if box.key == f"{upcoming.SYSTEM_KEY_PREFIX}qizheng":
+                    box.check()
+                else:
+                    box.uncheck()
+            app.run()
+            self.assertFalse(app.exception)
+            self.assertGreater(len(calls), before)
+            qz_events = self._assert_events_match_screen(app, calls[-1][1])
+            self.assertTrue(qz_events)
+
+
 if __name__ == "__main__":
     unittest.main()
