@@ -1,5 +1,11 @@
 import importlib.util
+import json
+import os
+import subprocess
+import sys
+import textwrap
 import unittest
+from dataclasses import FrozenInstanceError
 from datetime import UTC, date, datetime, time, timedelta
 from pathlib import Path
 from unittest.mock import patch
@@ -17,7 +23,9 @@ from destiny_calculator import (
     get_city,
 )
 from destiny_calculator.calendar_rules import LAST_YEAR, local_midnight, shift_local_years
+from destiny_calculator.jyotish import VimshottariPeriod
 from destiny_calculator.systems import TIMING_LEVELS, TIMING_SYSTEMS, timeline_periods
+from destiny_calculator.time_utils import MAX_FLOW_YEARS
 from destiny_calculator.timing import (
     TimingPeriod,
     TimingTransition,
@@ -294,6 +302,271 @@ class UpcomingTransitionsTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     upcoming_transitions((), q, 1, max_level=bad_level)
 
+    def test_default_method_order_generator_input_and_immutability(self):
+        tz = ZoneInfo("Asia/Taipei")
+        q = datetime(2026, 1, 1, tzinfo=tz)
+        t1 = datetime(2026, 6, 1, tzinfo=tz)
+        t2 = datetime(2027, 6, 1, tzinfo=tz)
+        raw = [
+            TimingPeriod("zeta", 1, "z1", t1, t2),
+            TimingPeriod("alpha", 1, "a1", t1, t2),
+            TimingPeriod("beta", 1, "b1", t1, t2),
+            TimingPeriod("zeta", 2, "z2", t1, t2),
+        ]
+        # Generator input with method_order=None uses first-seen order (zeta, alpha, beta).
+        result = upcoming_transitions((p for p in raw), q, 1, max_level=None)
+        self.assertIsInstance(result.transitions, tuple)
+        self.assertEqual(
+            [(t.method, t.level) for t in result.transitions],
+            [("zeta", 1), ("zeta", 2), ("alpha", 1), ("beta", 1)],
+        )
+        # Unlisted methods sort after explicit method_order, alphabetically by method then level.
+        explicit = upcoming_transitions(raw, q, 1, max_level=None, method_order=("beta",))
+        self.assertEqual(
+            [(t.method, t.level) for t in explicit.transitions],
+            [("beta", 1), ("alpha", 1), ("zeta", 1), ("zeta", 2)],
+        )
+        with self.assertRaises(FrozenInstanceError):
+            result.truncated = True
+        with self.assertRaises(FrozenInstanceError):
+            result.transitions[0].days_away = 99
+
+    def test_leap_day_horizon_and_max_flow_years(self):
+        tz = ZoneInfo("Asia/Taipei")
+        leap_q = datetime(2024, 2, 29, 12, tzinfo=tz)
+        exact_non_leap = datetime(2025, 2, 28, 12, tzinfo=tz)
+        after_non_leap = datetime(2025, 2, 28, 12, 0, 1, tzinfo=tz)
+        periods = (
+            TimingPeriod("bazi", 1, "at-feb28", exact_non_leap, exact_non_leap + timedelta(days=30)),
+            TimingPeriod("ziwei", 1, "after-feb28", after_non_leap, after_non_leap + timedelta(days=30)),
+        )
+        res_1y = upcoming_transitions(periods, leap_q, 1)
+        self.assertEqual(res_1y.requested_ends_at, exact_non_leap)
+        self.assertEqual([t.following.label for t in res_1y.transitions], ["at-feb28"])
+
+        res_4y = upcoming_transitions((), leap_q, 4)
+        self.assertEqual(res_4y.requested_ends_at, datetime(2028, 2, 29, 12, tzinfo=tz))
+
+        self.assertEqual(
+            upcoming_end(datetime(2026, 1, 1, tzinfo=tz), MAX_FLOW_YEARS),
+            local_midnight(date(LAST_YEAR + 1, 1, 1), tz),
+        )
+        ny = ZoneInfo("America/New_York")
+        ny_end = upcoming_end(datetime(2099, 6, 1, 12, tzinfo=ny), 1)
+        self.assertEqual(ny_end.tzinfo, ny)
+        self.assertEqual(ny_end.astimezone(UTC), datetime(2100, 1, 1, 5, 0, tzinfo=UTC))
+
+    def test_dst_fallback_fold_and_cross_midnight_days_away(self):
+        ny = ZoneInfo("America/New_York")
+        fold0 = datetime(2026, 11, 1, 1, 30, tzinfo=ny, fold=0)
+        fold1 = datetime(2026, 11, 1, 1, 30, tzinfo=ny, fold=1)
+        later = datetime(2026, 11, 1, 3, 0, tzinfo=ny)
+        periods = (
+            TimingPeriod("bazi", 1, "fold0", fold0, fold1),
+            TimingPeriod("bazi", 1, "fold1", fold1, later),
+        )
+        res_from_0 = upcoming_transitions(periods, fold0, 1)
+        self.assertEqual(len(res_from_0.transitions), 1)
+        item = res_from_0.transitions[0]
+        self.assertEqual(item.following.label, "fold1")
+        self.assertEqual(item.starts_at.fold, 1)
+        self.assertEqual(item.starts_at.utcoffset(), timedelta(hours=-5))
+        self.assertEqual(item.days_away, 0)
+        self.assertEqual(item.previous, periods[0])
+
+        res_from_1 = upcoming_transitions(periods, fold1, 1)
+        self.assertEqual(res_from_1.transitions, ())
+
+        # Local midnight crossed while UTC stays on the same date -> days_away is 1.
+        tpe = ZoneInfo("Asia/Taipei")
+        q_tpe = datetime(2026, 10, 28, 23, 30, tzinfo=tpe)
+        p_next_local = TimingPeriod(
+            "heluo", 1, "next-local-day",
+            datetime(2026, 10, 29, 0, 30, tzinfo=tpe),
+            datetime(2026, 10, 30, 0, 30, tzinfo=tpe),
+        )
+        res_local = upcoming_transitions((p_next_local,), q_tpe, 1)
+        self.assertEqual(res_local.transitions[0].days_away, 1)
+
+        # Query in UTC converts Taipei-stored transition to UTC before computing days_away.
+        q_utc = datetime(2026, 10, 28, 15, 30, tzinfo=UTC)
+        res_utc = upcoming_transitions((p_next_local,), q_utc, 1)
+        self.assertEqual(res_utc.transitions[0].starts_at.tzinfo, UTC)
+        self.assertEqual(res_utc.transitions[0].days_away, 0)
+
+    def test_previous_pairing_mixed_tz_gaps_overlaps_and_level_filters(self):
+        tpe = ZoneInfo("Asia/Taipei")
+        q = datetime(2026, 1, 1, tzinfo=tpe)
+        p_utc_prev = TimingPeriod(
+            "bazi", 1, "utc-prev",
+            datetime(2025, 1, 1, 0, 0, tzinfo=UTC),
+            datetime(2026, 5, 31, 16, 0, tzinfo=UTC),
+        )
+        p_tpe_next = TimingPeriod(
+            "bazi", 1, "tpe-next",
+            datetime(2026, 6, 1, 0, 0, tzinfo=tpe),
+            datetime(2027, 6, 1, 0, 0, tzinfo=tpe),
+        )
+        gap_prev = TimingPeriod(
+            "firdaria", 2, "gap-prev",
+            datetime(2025, 1, 1, tzinfo=tpe),
+            datetime(2026, 6, 1, 0, 0, 0, 0, tzinfo=tpe),
+        )
+        gap_next = TimingPeriod(
+            "firdaria", 2, "gap-next",
+            datetime(2026, 6, 1, 0, 0, 0, 1, tzinfo=tpe),
+            datetime(2027, 6, 1, 0, 0, tzinfo=tpe),
+        )
+        overlap_prev = TimingPeriod(
+            "qizheng", 1, "overlap-prev",
+            datetime(2025, 1, 1, tzinfo=tpe),
+            datetime(2026, 6, 2, 0, 0, tzinfo=tpe),
+        )
+        overlap_next = TimingPeriod(
+            "qizheng", 1, "overlap-next",
+            datetime(2026, 6, 1, 0, 0, tzinfo=tpe),
+            datetime(2027, 6, 1, 0, 0, tzinfo=tpe),
+        )
+        l3_period = TimingPeriod(
+            "vimshottari", 3, "l3",
+            datetime(2026, 7, 1, 0, 0, tzinfo=tpe),
+            datetime(2026, 8, 1, 0, 0, tzinfo=tpe),
+        )
+        res = upcoming_transitions(
+            (p_utc_prev, p_tpe_next, gap_prev, gap_next, overlap_prev, overlap_next, l3_period),
+            q,
+            1,
+            max_level=2,
+        )
+        by_label = {t.following.label: t for t in res.transitions}
+        self.assertEqual(by_label["tpe-next"].previous, p_utc_prev)
+        self.assertIsNone(by_label["gap-next"].previous)
+        self.assertIsNone(by_label["overlap-next"].previous)
+        self.assertNotIn("l3", by_label)
+
+        self.assertEqual(upcoming_transitions((), q, 1).transitions, ())
+        self.assertEqual(upcoming_transitions((p_tpe_next,), q, 1, methods={"unknown"}).transitions, ())
+
+    def test_extra_validation_errors(self):
+        tz = ZoneInfo("Asia/Taipei")
+        q = datetime(2026, 1, 1, tzinfo=tz)
+        for bad_query in (None, date(2026, 1, 1)):
+            with self.subTest(bad_query=bad_query):
+                with self.assertRaises(ValueError):
+                    upcoming_transitions((), bad_query, 1)
+                with self.assertRaises(ValueError):
+                    upcoming_end(bad_query, 1)
+        for bad_years in (False, 1.0, "1", None):
+            with self.subTest(bad_years=bad_years):
+                with self.assertRaises(ValueError):
+                    upcoming_transitions((), q, bad_years)
+                with self.assertRaises(ValueError):
+                    upcoming_end(q, bad_years)
+        for bad_level in (-1, False, 1.0, "1"):
+            with self.subTest(bad_level=bad_level):
+                with self.assertRaises(ValueError):
+                    upcoming_transitions((), q, 1, max_level=bad_level)
+
+    def test_timing_module_imports_without_systems_streamlit_or_swisseph(self):
+        script = textwrap.dedent('''
+            import importlib.abc, json, sys, types
+            from datetime import datetime, timezone
+            from pathlib import Path
+
+            BLOCKED = {"streamlit", "swisseph", "destiny_calculator.systems"}
+
+            class Blocker(importlib.abc.MetaPathFinder):
+                def find_spec(self, name, path=None, target=None):
+                    if name in BLOCKED or name.partition(".")[0] in {"streamlit", "swisseph"}:
+                        raise ModuleNotFoundError(name, name=name)
+                    return None
+
+            sys.meta_path.insert(0, Blocker())
+            # Stub the package shell so __init__.py (which imports export -> systems) is skipped;
+            # this tests timing.py's own imports in isolation.
+            pkg = types.ModuleType("destiny_calculator")
+            pkg.__path__ = [str(Path("src/destiny_calculator").resolve())]
+            sys.modules["destiny_calculator"] = pkg
+            import destiny_calculator.timing as timing
+
+            q = datetime(2026, 1, 1, tzinfo=timezone.utc)
+            p = timing.TimingPeriod(
+                "bazi", 1, "x",
+                datetime(2026, 6, 1, tzinfo=timezone.utc),
+                datetime(2027, 6, 1, tzinfo=timezone.utc),
+            )
+            end = timing.upcoming_end(q, 1)
+            res = timing.upcoming_transitions((p,), q, 1)
+            print(json.dumps({
+                "end": end.isoformat(),
+                "count": len(res.transitions),
+                "systems_loaded": "destiny_calculator.systems" in sys.modules,
+            }))
+        ''')
+        src = ROOT / "src"
+        env = {
+            **os.environ,
+            "PYTHONPATH": os.pathsep.join([str(src), os.environ.get("PYTHONPATH", "")]).rstrip(os.pathsep),
+        }
+        proc = subprocess.run(
+            [sys.executable, "-c", script],
+            cwd=ROOT, env=env, capture_output=True, text=True, timeout=60, encoding="utf-8",
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        out = json.loads(proc.stdout.strip().splitlines()[-1])
+        self.assertEqual(out["count"], 1)
+        self.assertFalse(out["systems_loaded"])
+
+
+@unittest.skipUnless(HAS_UI, "Install the ui extra to run interface tests.")
+class UpcomingHelperTests(unittest.TestCase):
+    def test_selected_years_fallback(self):
+        self.assertEqual(upcoming.selected_years({}), upcoming.DEFAULT_YEARS)
+        for valid in upcoming.YEAR_OPTIONS:
+            with self.subTest(valid=valid):
+                self.assertEqual(upcoming.selected_years({upcoming.YEARS_KEY: valid}), valid)
+        for invalid in (0, 2, -1, True, False, "10", 10.0, None):
+            with self.subTest(invalid=invalid):
+                self.assertEqual(
+                    upcoming.selected_years({upcoming.YEARS_KEY: invalid}),
+                    upcoming.DEFAULT_YEARS,
+                )
+
+    def test_available_systems_order_dedup_and_unknown_methods(self):
+        tz = ZoneInfo("Asia/Taipei")
+        t0, t1 = datetime(2026, 1, 1, tzinfo=tz), datetime(2027, 1, 1, tzinfo=tz)
+        periods = (
+            TimingPeriod("heluo", 1, "h", t0, t1),
+            TimingPeriod("firdaria", 1, "f", t0, t1),
+            TimingPeriod("annual_profections", 1, "p", t0, t1),
+            TimingPeriod("unknown_method", 1, "u", t0, t1),
+            TimingPeriod("ziwei", 1, "z", t0, t1),
+        )
+        labels = {"ziwei": "紫微斗數", "western": "西洋占星", "bazi": "八字"}
+        self.assertEqual(upcoming.available_systems(periods, labels), ("ziwei", "western"))
+        self.assertEqual(upcoming.available_systems((), labels), ())
+
+    def test_change_text_handles_empty_previous_and_vimshottari(self):
+        tz = ZoneInfo("Asia/Taipei")
+        t0 = datetime(2026, 1, 1, tzinfo=tz)
+        t1 = datetime(2027, 1, 1, tzinfo=tz)
+        t2 = datetime(2028, 1, 1, tzinfo=tz)
+        for method, expected_before in (
+            ("bazi", "尚未起運"),
+            ("ziwei", "童限"),
+            ("heluo", "無"),
+            ("firdaria", "無"),
+            ("qizheng", "無"),
+        ):
+            with self.subTest(method=method):
+                tr = TimingTransition(method, 1, t1, None, TimingPeriod(method, 1, "後段", t1, t2), 10)
+                self.assertEqual(upcoming.change_text(tr), f"{expected_before} → 後段")
+
+        prev_v = VimshottariPeriod("vimshottari", 2, "Sun/Moon", t0, t1, lords=("Sun", "Moon"))
+        next_v = VimshottariPeriod("vimshottari", 2, "Sun/Mars", t1, t2, lords=("Sun", "Mars"))
+        tr_v = TimingTransition("vimshottari", 2, t1, prev_v, next_v, 10)
+        self.assertEqual(upcoming.change_text(tr_v), "太陽／月亮 → 太陽／火星")
+
 
 @unittest.skipUnless(HAS_UI, "Install the ui extra to run interface tests.")
 class UpcomingAppTests(unittest.TestCase):
@@ -449,8 +722,122 @@ class UpcomingAppTests(unittest.TestCase):
         self.assertFalse(app.exception)
         moved = app.session_state["report"]
         self.assertEqual(moved.query.astimezone(UTC), target.starts_at.astimezone(UTC))
+        self.assertEqual(moved.query.microsecond, target.starts_at.microsecond)
+        self.assertEqual(app.session_state["query_time"].microsecond, 0)
+        self.assertEqual(app.session_state["query_time"].fold, 0)
+        self.assertFalse(app.session_state["use_now"])
         df = self._timeline_tab(app).dataframe[0].value
         self.assertIn(level_name, set(df["運限"]))
+
+    def test_upcoming_dst_fold_one_jump_clears_widget_time_fold_and_microsecond(self):
+        app = self._new_app()
+        app.selectbox(key="city").set_value("手動地點").run()
+        app.text_input(key="place_name").set_value("New York")
+        app.number_input(key="latitude").set_value(40.7128)
+        app.number_input(key="longitude").set_value(-74.0060)
+        app.text_input(key="timezone").set_value("America/New_York")
+        app.date_input(key="birth_date").set_value(date(2000, 8, 16))
+        app.checkbox(key="use_now").uncheck().run()
+        app.date_input(key="query_date").set_value(date(2026, 11, 1))
+        app.time_input(key="query_time").set_value(time(0, 30))
+        app.button(key="submit_birth").click().run()
+        self.assertFalse(app.exception)
+
+        ny = ZoneInfo("America/New_York")
+        target = datetime(2026, 11, 1, 1, 30, 0, 123456, tzinfo=ny, fold=1)
+        fake_period = TimingPeriod("bazi", 1, "甲子", target, target + timedelta(days=30))
+        fake_result = UpcomingTransitions(
+            app.session_state["report"].query,
+            target + timedelta(days=365),
+            target + timedelta(days=365),
+            False,
+            (TimingTransition("bazi", 1, target, None, fake_period, 0),),
+        )
+        with patch("app_ui.upcoming.upcoming_transitions", return_value=fake_result):
+            app.session_state["chart_tabs"] = "運限時間軸"
+            app.run()
+            self.assertFalse(app.exception)
+            app = self._click_view_for_row(app, "2026-11-01 01:30:00")
+        self.assertFalse(app.exception)
+        report = app.session_state["report"]
+        self.assertEqual(report.query, target)
+        self.assertEqual(report.query.fold, 1)
+        self.assertEqual(report.query.microsecond, 123456)
+        self.assertEqual(report.query.utcoffset(), timedelta(hours=-5))
+        self.assertEqual(app.session_state["query_fold"], "第二次")
+        self.assertEqual(app.session_state["query_time"], time(1, 30, 0))
+        self.assertEqual(app.session_state["query_time"].fold, 0)
+        self.assertEqual(app.session_state["query_time"].microsecond, 0)
+        self.assertFalse(app.session_state["use_now"])
+
+    def test_upcoming_2099_last_day_empty_and_2098_truncation_toggle(self):
+        app = self._submit_at(query_date=date(2099, 12, 31), query_time=time(12, 0))
+        self.assertFalse(app.exception)
+        tab = self._timeline_tab(app)
+        self.assertTrue(any("這個範圍內沒有換運日期" in i.value for i in tab.info))
+        self.assertTrue(any("2099-12-31" in c.value for c in tab.caption))
+        self.assertEqual([b for b in tab.button if b.key and b.key.startswith("upcoming_view_")], [])
+
+        app_2098 = self._submit_at(query_date=date(2098, 6, 1), query_time=time(12, 0))
+        self.assertFalse(app_2098.exception)
+        tab_1y = self._timeline_tab(app_2098)
+        self.assertFalse(any("2099-12-31" in c.value for c in tab_1y.caption))
+        app_2098.radio(key=upcoming.YEARS_KEY).set_value(3).run()
+        self.assertFalse(app_2098.exception)
+        tab_3y = self._timeline_tab(app_2098)
+        self.assertTrue(any("2099-12-31" in c.value for c in tab_3y.caption))
+
+    def test_upcoming_simultaneous_ui_rows_and_partial_system_1900(self):
+        app = self._submit_at(query_date=date(2032, 1, 1), query_time=time(12, 0))
+        self.assertFalse(app.exception)
+        app.checkbox(key=upcoming.MINOR_KEY).check()
+        for box in self._system_checkboxes(app):
+            if box.key in (f"{upcoming.SYSTEM_KEY_PREFIX}ziwei", f"{upcoming.SYSTEM_KEY_PREFIX}heluo"):
+                box.check()
+            else:
+                box.uncheck()
+        app.run()
+        self.assertFalse(app.exception)
+        tab = self._timeline_tab(app)
+        texts = [t.value for t in tab.text]
+        view_count = len([b for b in tab.button if b.key and b.key.startswith("upcoming_view_")])
+        at_2032_systems = [
+            texts[idx * 4 + 1]
+            for idx in range(view_count)
+            if "2032-02-11" in texts[idx * 4]
+        ]
+        self.assertEqual(at_2032_systems, ["紫微大限", "河洛流年"])
+
+        # 1900-01-01 fails Ziwei; its checkbox must not appear and the tab must still render.
+        app_1900 = self._submit_at(birth_date=date(1900, 1, 1), query_date=date(2026, 12, 24))
+        self.assertFalse(app_1900.exception)
+        keys = {box.key for box in self._system_checkboxes(app_1900)}
+        self.assertNotIn(f"{upcoming.SYSTEM_KEY_PREFIX}ziwei", keys)
+        self.assertIn(f"{upcoming.SYSTEM_KEY_PREFIX}bazi", keys)
+
+    @unittest.skipUnless(HAS_WESTERN, "Install western dependencies and ephemeris.")
+    def test_upcoming_keeps_larger_flow_years_horizon_for_western(self):
+        app = self._submit_at(query_date=date(2026, 12, 24))
+        self.assertFalse(app.exception)
+        app.number_input(key="ziwei_years_after").set_value(20)
+        app.radio(key=upcoming.YEARS_KEY).set_value(1).run()
+        self.assertFalse(app.exception)
+        tab = self._timeline_tab(app)
+        # Timeline keeps its two timing_panel dataframes (current + window expander) and covers 20+ years.
+        self.assertEqual(len(tab.dataframe), 2)
+        window_df = tab.dataframe[1].value
+        self.assertTrue(
+            any(
+                row["運限"] == "法達大限" and row["開始（含）"] >= "2039"
+                for _, row in window_df.iterrows()
+            )
+        )
+        self.assertTrue(
+            any(
+                row["運限"] == "年度小限" and row["開始（含）"] >= "2046"
+                for _, row in window_df.iterrows()
+            )
+        )
 
 
 if __name__ == "__main__":
