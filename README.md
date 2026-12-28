@@ -263,3 +263,7 @@ print(birth.utc_datetime.isoformat())
 - [高雄](https://www.geonames.org/1673820/kaohsiung.html)
 
 出生資料在本機處理。排盤由本機星曆和曆法套件計算，匯出由使用者觸發。
+
+## 授權條款
+
+本專案程式碼採用 [Apache License 2.0](LICENSE) 授權。內建離線城市資料（`src/destiny_calculator/data/cities.json`）取自 GeoNames，採 CC BY 4.0；選配第三方相依套件（例如 `pyswisseph` / Swiss Ephemeris）與外部星曆檔依其各自上游授權條款規範。
