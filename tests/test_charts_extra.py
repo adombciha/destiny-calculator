@@ -1132,6 +1132,356 @@ class JyotishSvgTests(unittest.TestCase):
         self.assertEqual(first, second)
         self.assertEqual(self.chart, snapshot)
 
+    def test_all_twelve_lagna_rotations_empty_houses_and_lagna_mark_geometry(self):
+        expected_coords = {sign: (col, row) for sign, col, row in JYOTISH_SIGNS_CLOCKWISE}
+        for lagna_idx, lagna_sign in enumerate(JYOTISH_SIGN_ORDER):
+            with self.subTest(lagna_sign=lagna_sign):
+                chart = replace(
+                    self.chart,
+                    d1=(JyotishPlacement("Lagna", lagna_sign, 1, lagna_idx * 30 + 12.5),),
+                )
+                root = ET.fromstring(self._render(chart, division="d1"))
+                cells = root.findall("s:g[@data-sign]", NS)
+                self.assertEqual(len(cells), 12)
+                empty_count = 0
+                for cell in cells:
+                    sign = cell.attrib["data-sign"]
+                    sign_idx = JYOTISH_SIGN_ORDER.index(sign)
+                    self.assertEqual(int(cell.attrib["data-sign-index"]), sign_idx)
+                    self.assertEqual(
+                        (int(cell.attrib["data-col"]), int(cell.attrib["data-row"])),
+                        expected_coords[sign],
+                    )
+                    expected_house = (sign_idx - lagna_idx) % 12 + 1
+                    self.assertEqual(int(cell.attrib["data-house"]), expected_house)
+
+                    outer_rect, header_rect = cell.findall("s:rect", NS)[:2]
+                    cx1, cy1, cx2, cy2 = _rect_bounds(outer_rect)
+                    direct_texts = [t.text or "" for t in cell.findall("s:text", NS)]
+                    body_groups = cell.findall("s:g[@data-body]", NS)
+                    marks = cell.findall("s:line[@data-lagna-mark]", NS)
+
+                    if sign == lagna_sign:
+                        self.assertEqual(cell.attrib["data-lagna"], "true")
+                        self.assertEqual(outer_rect.attrib["stroke"], AMBER)
+                        self.assertEqual(outer_rect.attrib.get("stroke-width"), "2")
+                        self.assertEqual(header_rect.attrib["fill"], AMBER_TINT)
+                        self.assertIn("第 1 宮 · 上升", direct_texts)
+                        self.assertEqual(len(body_groups), 1)
+                        self.assertEqual(len(marks), 2)
+                        max_mark_x = max(
+                            max(float(m.attrib["x1"]), float(m.attrib["x2"])) for m in marks
+                        )
+                        for m in marks:
+                            for xk in ("x1", "x2"):
+                                self.assertGreaterEqual(float(m.attrib[xk]), cx1)
+                                self.assertLessEqual(float(m.attrib[xk]), cx2)
+                            for yk in ("y1", "y2"):
+                                self.assertGreaterEqual(float(m.attrib[yk]), cy1)
+                                self.assertLessEqual(float(m.attrib[yk]), cy1 + 40)
+                        sign_title_x = float(cell.findall("s:text", NS)[0].attrib["x"])
+                        self.assertGreater(sign_title_x, max_mark_x)
+                    else:
+                        empty_count += 1
+                        self.assertEqual(cell.attrib["data-lagna"], "false")
+                        self.assertEqual(header_rect.attrib["fill"], "#eaf2ee")
+                        self.assertIn(f"第 {expected_house} 宮", direct_texts)
+                        self.assertEqual(body_groups, [])
+                        self.assertEqual(marks, [])
+                        self.assertEqual(len(direct_texts), 2)
+                self.assertEqual(empty_count, 11)
+
+    def test_center_summary_cards_accessibility_and_all_nakshatra_lords(self):
+        for division, div_title, div_en in (
+            ("d1", "D1 本命盤", "Rasi"),
+            ("d9", "D9 九分盤", "Navamsa"),
+            ("d10", "D10 十分盤", "Dasamsa"),
+        ):
+            with self.subTest(division=division):
+                root = ET.fromstring(self._render(self.chart, division=division))
+                placements = getattr(self.chart, division)
+                lagna = next(p for p in placements if p.body == "Lagna")
+
+                title_text = root.find("s:title[@id='chart-title']", NS).text or ""
+                desc_text = root.find("s:desc[@id='chart-description']", NS).text or ""
+                self.assertIn(div_title, title_text)
+                self.assertIn(div_en, title_text)
+                for token in (div_title, div_en, lagna.sign, "23.8571°", "Swati", "第 4 足"):
+                    self.assertIn(token, desc_text)
+
+                center = root.find('.//s:g[@data-section="center-summary"]', NS)
+                cx1, cy1, cx2, cy2 = _rect_bounds(center.find("s:rect", NS))
+                card_boxes = []
+                cards = {}
+                for card_key in ("lagna", "ayanamsha", "nakshatra", "nakshatra-lord"):
+                    card = center.find(f's:g[@data-card="{card_key}"]', NS)
+                    self.assertIsNotNone(card, card_key)
+                    box = _rect_bounds(card.find("s:rect", NS))
+                    self.assertGreater(box[0], cx1)
+                    self.assertLess(box[2], cx2)
+                    self.assertGreater(box[1], cy1)
+                    self.assertLess(box[3], cy2)
+                    card_boxes.append(box)
+                    cards[card_key] = "".join(card.itertext())
+                for i in range(len(card_boxes)):
+                    for j in range(i + 1, len(card_boxes)):
+                        self.assertFalse(_rects_overlap(card_boxes[i], card_boxes[j]))
+
+                if division == "d1":
+                    self.assertIn("00°25′", cards["lagna"])
+                    self.assertIn("恆星黃經 0.4224°", cards["lagna"])
+                else:
+                    self.assertIn("整宮制第 1 宮基準", cards["lagna"])
+                    self.assertNotIn("恆星黃經", cards["lagna"])
+                    self.assertNotIn("°", cards["lagna"])
+
+                self.assertIn("23.8571°", cards["ayanamsha"])
+                self.assertIn("第 4 足 · 第 15 宿", cards["nakshatra"])
+                self.assertIn("羅喉 Rahu", cards["nakshatra-lord"])
+                self.assertIn("Vimshottari 起運主星", cards["nakshatra-lord"])
+
+        # All 9 Vimshottari lords map to bilingual labels; unknown lords render verbatim and wrap.
+        lord_map = (
+            ("Ketu", "計都 Ketu"),
+            ("Venus", "金星 Venus"),
+            ("Sun", "太陽 Sun"),
+            ("Moon", "月亮 Moon"),
+            ("Mars", "火星 Mars"),
+            ("Rahu", "羅喉 Rahu"),
+            ("Jupiter", "木星 Jupiter"),
+            ("Saturn", "土星 Saturn"),
+            ("Mercury", "水星 Mercury"),
+            ("CustomLord", "CustomLord"),
+        )
+        for lord, expected_label in lord_map:
+            with self.subTest(lord=lord):
+                chart = replace(self.chart, moon_nakshatra=replace(self.chart.moon_nakshatra, lord=lord))
+                root = ET.fromstring(self._render(chart))
+                lord_card = root.find('.//s:g[@data-card="nakshatra-lord"]', NS)
+                self.assertIn(expected_label, "".join(lord_card.itertext()))
+
+    def test_body_label_modes_stable_ordering_list_input_and_odd_overflow(self):
+        # Single-column D1 (<=4 bodies): bilingual labels + stable ordering with Lagna moved first.
+        four_d1 = [
+            JyotishPlacement("Venus", "Aries", 1, 10.5),
+            JyotishPlacement("Chiron", "Aries", 1, 12.25),
+            JyotishPlacement("Lagna", "Aries", 1, 1.0),
+            JyotishPlacement("Sun", "Aries", 1, 20.0),
+        ]
+        root4 = ET.fromstring(self._render(replace(self.chart, d1=four_d1), division="d1"))
+        aries4 = root4.find('.//s:g[@data-sign="Aries"]', NS)
+        groups4 = aries4.findall("s:g[@data-body]", NS)
+        self.assertEqual([g.attrib["data-body"] for g in groups4], ["Lagna", "Venus", "Chiron", "Sun"])
+        self.assertEqual(groups4[0].find("s:rect", NS).attrib["fill"], AMBER_TINT)
+        self.assertEqual(groups4[1].find("s:rect", NS).attrib["fill"], PAPER)
+        self.assertIn("上升 Lagna", "".join(groups4[0].itertext()))
+        self.assertIn("金星 Venus", "".join(groups4[1].itertext()))
+        self.assertIn("Chiron", "".join(groups4[2].itertext()))
+        self.assertIn("太陽 Sun", "".join(groups4[3].itertext()))
+
+        # Two-column mode (>=5 bodies): D1 uses compact Chinese for known planets (Lagna stays full);
+        # D9 (longitude=None) keeps full bilingual labels; unknown bodies stay verbatim.
+        bodies5 = ("Venus", "Chiron", "Lagna", "Sun", "Mars")
+        five_d1 = [JyotishPlacement(b, "Aries", 1, 2.0 + i) for i, b in enumerate(bodies5)]
+        five_d9 = [JyotishPlacement(b, "Aries", 1, None) for b in bodies5]
+        chart5 = replace(self.chart, d1=five_d1, d9=five_d9)
+
+        root5_d1 = ET.fromstring(self._render(chart5, division="d1"))
+        self.assertIn("上升 Lagna", "".join(root5_d1.find('.//s:g[@data-body="Lagna"]', NS).itertext()))
+        sun_d1_text = "".join(root5_d1.find('.//s:g[@data-body="Sun"]', NS).itertext())
+        self.assertIn("太陽", sun_d1_text)
+        self.assertNotIn("Sun", sun_d1_text)
+        self.assertIn("Chiron", "".join(root5_d1.find('.//s:g[@data-body="Chiron"]', NS).itertext()))
+
+        root5_d9 = ET.fromstring(self._render(chart5, division="d9"))
+        sun_d9_text = "".join(root5_d9.find('.//s:g[@data-body="Sun"]', NS).itertext())
+        self.assertIn("太陽 Sun", sun_d9_text)
+        self.assertNotIn("°", sun_d9_text)
+
+        # Odd overflow (11 bodies in one sign) triggers dynamic cell_h growth with non-overlapping cards.
+        baseline_h = float(ET.fromstring(self._render(self.chart)).attrib["height"])
+        eleven_d1 = [JyotishPlacement("Lagna", "Taurus", 1, 31.0)] + [
+            JyotishPlacement(f"Extra{i}", "Taurus", 1, 32.0 + i) for i in range(10)
+        ]
+        root11 = ET.fromstring(self._render(replace(self.chart, d1=eleven_d1), division="d1"))
+        self.assertGreater(float(root11.attrib["height"]), baseline_h)
+        taurus = root11.find('.//s:g[@data-sign="Taurus"]', NS)
+        tx1, ty1, tx2, ty2 = _rect_bounds(taurus.find("s:rect", NS))
+        boxes = [_rect_bounds(g.find("s:rect", NS)) for g in taurus.findall("s:g[@data-body]", NS)]
+        self.assertEqual(len(boxes), 11)
+        for bx1, by1, bx2, by2 in boxes:
+            self.assertGreater(bx1, tx1)
+            self.assertLess(bx2, tx2)
+            self.assertGreaterEqual(by1, ty1 + 40)
+            self.assertLessEqual(by2, ty2)
+        for i in range(len(boxes)):
+            for j in range(i + 1, len(boxes)):
+                self.assertFalse(_rects_overlap(boxes[i], boxes[j]))
+
+    def test_additional_degree_boundaries_and_dst_negative_coordinates(self):
+        boundary_chart = _make_jyotish_chart(
+            {
+                **GREENWICH_2000_POSITIONS,
+                "Lagna": nextafter(0.0, 1.0),
+                "Sun": 0.5,
+                "Moon": 15.995,
+                "Mars": 29.999,
+                "Mercury": 59.999,
+                "Jupiter": 120,
+                "Venus": 359.999,
+            }
+        )
+        root = ET.fromstring(self._render(boundary_chart, division="d1"))
+        for body, expected in (
+            ("Lagna", "00°00′"),
+            ("Sun", "00°30′"),
+            ("Moon", "16°00′"),
+            ("Mars", "29°59′"),
+            ("Mercury", "29°59′"),
+            ("Jupiter", "00°00′"),
+            ("Venus", "29°59′"),
+        ):
+            with self.subTest(body=body):
+                text = "".join(root.find(f'.//s:g[@data-body="{body}"]', NS).itertext())
+                self.assertIn(expected, text)
+                self.assertNotIn("30°00′", text)
+
+        ny = BirthPlace("紐約", 40.71, -74.01, "America/New_York")
+        ba = BirthPlace("布宜諾斯艾利斯", -34.6037, -58.3816, "America/Argentina/Buenos_Aires")
+        for label, birth, expected_offset, expected_coords in (
+            ("ny_fold0", BirthData(datetime(2025, 11, 2, 1, 30), ny, "female", fold=0), "-04:00", "40.71, -74.01"),
+            ("ny_fold1", BirthData(datetime(2025, 11, 2, 1, 30), ny, "female", fold=1), "-05:00", "40.71, -74.01"),
+            ("southern_west", BirthData(datetime(2000, 6, 15, 9, 0), ba, "male"), "-03:00", "-34.6037, -58.3816"),
+        ):
+            with self.subTest(case=label):
+                svg_root = ET.fromstring(self._render(_make_jyotish_chart(birth=birth)))
+                subtitle = "".join(
+                    n.text or "" for n in svg_root.findall('s:text[@data-section="birth-subtitle"]', NS)
+                )
+                center_text = "".join(svg_root.find('.//s:g[@data-section="center-summary"]', NS).itertext())
+                self.assertIn(expected_offset, subtitle)
+                self.assertIn(birth.place.timezone, subtitle)
+                self.assertIn(expected_coords, center_text)
+
+    def test_xml_edge_chars_remaining_escaping_division_validation_and_imports(self):
+        # Valid XML 1.0 edge characters (tab, CR, astral plane U+20000) must succeed.
+        valid_edge = "臺北\t區\r\U00020000"
+        edge_chart = replace(
+            self.chart,
+            birth=replace(self.chart.birth, place=replace(self.chart.birth.place, name=valid_edge)),
+        )
+        edge_root = ET.fromstring(self._render(edge_chart))
+        self.assertIn("\U00020000", "".join(edge_root.itertext()))
+
+        # Special XML characters in remaining rendered fields & data-body attribute round-trip cleanly.
+        special = 'X&Y <測試> "q" \'a\''
+        escaped_chart = replace(
+            self.chart,
+            moon_nakshatra=replace(self.chart.moon_nakshatra, lord=special),
+            engine_version=special,
+            swiss_ephemeris_version=special,
+            d1=(self.chart.d1[0], replace(self.chart.d1[1], body=special), *self.chart.d1[2:]),
+        )
+        escaped_root = ET.fromstring(self._render(escaped_chart))
+        all_text = "".join(escaped_root.itertext())
+        self.assertIn(special, all_text)
+        body_attrs = [g.attrib["data-body"] for g in escaped_root.findall(".//s:g[@data-body]", NS)]
+        self.assertIn(special, body_attrs)
+
+        # Long nakshatra lord and engine versions wrap inside center summary and grow height safely.
+        baseline_h = float(ET.fromstring(self._render(self.chart)).attrib["height"])
+        long_center = replace(
+            self.chart,
+            moon_nakshatra=replace(self.chart.moon_nakshatra, lord="主" * 40),
+            engine_version="engine-" + "x" * 180,
+            swiss_ephemeris_version="swe-" + "y" * 180,
+        )
+        long_root = ET.fromstring(self._render(long_center))
+        self.assertGreater(float(long_root.attrib["height"]), baseline_h)
+        center = long_root.find('.//s:g[@data-section="center-summary"]', NS)
+        cx1, cy1, cx2, cy2 = _rect_bounds(center.find("s:rect", NS))
+        lord_card = center.find('s:g[@data-card="nakshatra-lord"]', NS)
+        lx1, ly1, lx2, ly2 = _rect_bounds(lord_card.find("s:rect", NS))
+        self.assertLessEqual(ly2, cy2)
+        for t in lord_card.findall("s:text", NS):
+            ty = float(t.attrib["y"])
+            self.assertGreaterEqual(ty, ly1)
+            self.assertLessEqual(ty, ly2)
+        for t in center.findall(".//s:text", NS):
+            tx, ty = float(t.attrib["x"]), float(t.attrib["y"])
+            self.assertGreaterEqual(tx, cx1)
+            self.assertLessEqual(tx, cx2)
+            self.assertGreaterEqual(ty, cy1)
+            self.assertLessEqual(ty, cy2)
+
+        # division parameter must be keyword-only.
+        from destiny_calculator import render_jyotish_svg
+
+        with self.assertRaises(TypeError):
+            render_jyotish_svg(self.chart, "d1")  # type: ignore[misc]
+
+        # Malformed d9 and d10 placements fail when rendering those divisions.
+        for division in ("d9", "d10"):
+            orig = getattr(self.chart, division)
+            div_bad_cases = (
+                ("empty", ()),
+                ("missing_lagna", tuple(p for p in orig if p.body != "Lagna")),
+                ("house_mismatch", (orig[0], replace(orig[1], house=(orig[1].house % 12) + 1), *orig[2:])),
+                ("unknown_sign", (replace(orig[0], sign="Unknown"), *orig[1:])),
+                ("bad_longitude", (replace(orig[0], longitude=360.0), *orig[1:])),
+            )
+            for label, bad_seq in div_bad_cases:
+                with self.subTest(division=division, case=label), self.assertRaises(ValueError):
+                    render_jyotish_svg(replace(self.chart, **{division: bad_seq}), division=division)
+
+        # Expanded invalid input matrix (unhashable types, False, floats, whitespace, non-sequence).
+        extra_bad = (
+            ("d1_none", replace(self.chart, d1=None)),
+            ("d1_set", replace(self.chart, d1=set(self.chart.d1))),
+            ("d1_str", replace(self.chart, d1="Lagna")),
+            ("entry_not_placement", replace(self.chart, d1=(self.chart.d1[0], ("Sun", "Sagittarius", 9, 256.5)))),
+            ("body_empty", replace(self.chart, d1=(self.chart.d1[0], replace(self.chart.d1[1], body=""), *self.chart.d1[2:]))),
+            ("body_whitespace", replace(self.chart, d1=(self.chart.d1[0], replace(self.chart.d1[1], body="   "), *self.chart.d1[2:]))),
+            ("body_non_str", replace(self.chart, d1=(self.chart.d1[0], replace(self.chart.d1[1], body=123), *self.chart.d1[2:]))),
+            ("sign_unhashable", replace(self.chart, d1=(replace(self.chart.d1[0], sign=["Aries"]), *self.chart.d1[1:]))),
+            ("sign_lowercase", replace(self.chart, d1=(replace(self.chart.d1[0], sign="aries"), *self.chart.d1[1:]))),
+            ("house_false", replace(self.chart, d1=(self.chart.d1[0], replace(self.chart.d1[1], house=False), *self.chart.d1[2:]))),
+            ("house_float", replace(self.chart, d1=(self.chart.d1[0], replace(self.chart.d1[1], house=9.0), *self.chart.d1[2:]))),
+            ("house_negative", replace(self.chart, d1=(self.chart.d1[0], replace(self.chart.d1[1], house=-1), *self.chart.d1[2:]))),
+            ("lon_false", replace(self.chart, d1=(replace(self.chart.d1[0], longitude=False), *self.chart.d1[1:]))),
+            ("lon_neg_inf", replace(self.chart, d1=(replace(self.chart.d1[0], longitude=float("-inf")), *self.chart.d1[1:]))),
+            ("lon_str", replace(self.chart, d1=(replace(self.chart.d1[0], longitude="10.0"), *self.chart.d1[1:]))),
+            ("ayanamsha_false", replace(self.chart, ayanamsha_degrees=False)),
+            ("ayanamsha_neg_inf", replace(self.chart, ayanamsha_degrees=float("-inf"))),
+            ("ayanamsha_str", replace(self.chart, ayanamsha_degrees="23.85")),
+            ("nakshatra_ws_name", replace(self.chart, moon_nakshatra=Nakshatra("   ", 4, "Rahu", 15))),
+            ("nakshatra_ws_lord", replace(self.chart, moon_nakshatra=Nakshatra("Swati", 4, "\t ", 15))),
+            ("nakshatra_name_none", replace(self.chart, moon_nakshatra=Nakshatra(None, 4, "Rahu", 15))),
+            ("nakshatra_pada_false", replace(self.chart, moon_nakshatra=Nakshatra("Swati", False, "Rahu", 15))),
+            ("nakshatra_pada_float", replace(self.chart, moon_nakshatra=Nakshatra("Swati", 4.0, "Rahu", 15))),
+            ("nakshatra_index_false", replace(self.chart, moon_nakshatra=Nakshatra("Swati", 4, "Rahu", False))),
+            ("nakshatra_index_float", replace(self.chart, moon_nakshatra=Nakshatra("Swati", 4, "Rahu", 15.0))),
+        )
+        for label, bad_chart in extra_bad:
+            with self.subTest(case=label), self.assertRaises(ValueError):
+                render_jyotish_svg(bad_chart)
+
+        # Verify charts_extra.py respects module boundaries (no forbidden absolute/relative imports).
+        forbidden = {"bazi", "izthon", "swisseph", "streamlit", "charts"}
+        tree = ast.parse(
+            CHARTS_EXTRA_PATH.read_text(encoding="utf-8"),
+            filename=str(CHARTS_EXTRA_PATH),
+        )
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                for alias in node.names:
+                    self.assertNotIn(alias.name.split(".")[0], forbidden)
+            elif isinstance(node, ast.ImportFrom):
+                mod_top = (node.module or "").split(".")[0]
+                self.assertNotIn(mod_top, forbidden)
+                for alias in node.names:
+                    self.assertNotIn(alias.name, forbidden)
+
 
 @unittest.skipUnless(
     HAS_EPHEMERIS, "Install the western extra and pinned ephemeris data."
@@ -1162,6 +1512,28 @@ class JyotishSvgEphemerisTests(unittest.TestCase):
                     self.assertIn(chart.moon_nakshatra.name, center_text)
                     self.assertIn(f"第 {chart.moon_nakshatra.pada} 足", center_text)
                     self.assertIn(f"{chart.ayanamsha_degrees:.4f}°", center_text)
+
+    def test_calculated_dst_fold_charts_render_distinct_offsets(self):
+        from destiny_calculator import render_jyotish_svg
+
+        ny = BirthPlace("紐約", 40.71, -74.01, "America/New_York")
+        for fold, expected_offset in ((0, "-04:00"), (1, "-05:00")):
+            birth = BirthData(datetime(2025, 11, 2, 1, 30), ny, "female", fold=fold)
+            chart = calculate_jyotish(birth, ephemeris_path=EPHEMERIS)
+            for division in ("d1", "d9", "d10"):
+                with self.subTest(fold=fold, division=division):
+                    root = ET.fromstring(render_jyotish_svg(chart, division=division))
+                    subtitle = "".join(
+                        n.text or "" for n in root.findall('s:text[@data-section="birth-subtitle"]', NS)
+                    )
+                    self.assertIn(expected_offset, subtitle)
+                    placements = getattr(chart, division)
+                    self.assertEqual(len(root.findall(".//s:g[@data-body]", NS)), len(placements))
+                    lagna = next(p for p in placements if p.body == "Lagna")
+                    self.assertEqual(
+                        root.find('.//s:g[@data-lagna="true"]', NS).attrib["data-sign"],
+                        lagna.sign,
+                    )
 
 
 if __name__ == "__main__":
