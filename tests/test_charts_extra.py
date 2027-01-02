@@ -364,6 +364,247 @@ class HeluoSvgTests(unittest.TestCase):
         self.assertTrue(out["tag"].endswith("svg"), out["tag"])
         self.assertEqual(out["blocked_loaded"], [])
 
+    def test_all_line_names_all_major_ages_and_panel_metadata(self):
+        self.assertIn("render_heluo_svg", destiny_calculator.__all__)
+
+        root = ET.fromstring(self._render(self.chart))
+        width, height = root.attrib["width"], root.attrib["height"]
+        self.assertEqual(root.attrib.get("viewBox"), f"0 0 {width} {height}")
+
+        title = root.find("s:title[@id='chart-title']", NS)
+        desc = root.find("s:desc[@id='chart-description']", NS)
+        self.assertTrue((title.text or "").strip())
+        desc_text = desc.text or ""
+        for token in ("姤", "上九", "中孚", "六三", "31", "34"):
+            self.assertIn(token, desc_text)
+
+        expected_line_names = {
+            "earlier": {1: "初六", 2: "九二", 3: "九三", 4: "九四", 5: "九五", 6: "上九"},
+            "later": {1: "初九", 2: "九二", 3: "六三", 4: "六四", 5: "九五", 6: "上九"},
+        }
+        expected_ages = {
+            (p.phase, p.hexagram.yuan_tang): f"虛歲 {p.start_age}–{p.end_age}"
+            for p in self.chart.periods
+            if p.level == 1
+        }
+        self.assertEqual(len(expected_ages), 12)
+
+        for phase, hexagram in (
+            ("earlier", self.chart.earlier_heaven),
+            ("later", self.chart.later_heaven),
+        ):
+            panel = root.find(f'.//s:g[@data-hexagram="{phase}"]', NS)
+            self.assertIsNotNone(panel)
+            self.assertEqual(panel.attrib.get("data-name"), hexagram.name)
+            self.assertEqual(panel.attrib.get("data-yuan-tang"), str(hexagram.yuan_tang))
+
+            for line_num in range(1, 7):
+                with self.subTest(phase=phase, line=line_num):
+                    group = panel.find(f's:g[@data-line="{line_num}"]', NS)
+                    self.assertIsNotNone(group)
+                    line_text = "".join(group.itertext())
+                    self.assertIn(expected_line_names[phase][line_num], line_text)
+                    self.assertIn(expected_ages[(phase, line_num)], line_text)
+
+    def test_layout_geometry_symmetry_and_non_overlapping_sections(self):
+        root = ET.fromstring(self._render(self.chart))
+        svg_w = float(root.attrib["width"])
+        svg_h = float(root.attrib["height"])
+
+        pillars_box = root.find('.//s:g[@data-section="four-pillars"]/s:rect', NS)
+        he_box = root.find('.//s:g[@data-section="heaven-earth"]/s:rect', NS)
+        earlier_panel = root.find('.//s:g[@data-hexagram="earlier"]', NS)
+        later_panel = root.find('.//s:g[@data-hexagram="later"]', NS)
+        earlier_box = earlier_panel.find("s:rect", NS)
+        later_box = later_panel.find("s:rect", NS)
+
+        def bounds(rect):
+            x, y = float(rect.attrib["x"]), float(rect.attrib["y"])
+            w, h = float(rect.attrib["width"]), float(rect.attrib["height"])
+            return x, y, x + w, y + h
+
+        px1, py1, px2, py2 = bounds(pillars_box)
+        hx1, hy1, hx2, hy2 = bounds(he_box)
+        ex1, ey1, ex2, ey2 = bounds(earlier_box)
+        lx1, ly1, lx2, ly2 = bounds(later_box)
+
+        self.assertLess(px2, hx1)
+        self.assertLess(ex2, lx1)
+        self.assertLess(max(py2, hy2), min(ey1, ly1))
+        for x1, y1, x2, y2 in ((px1, py1, px2, py2), (hx1, hy1, hx2, hy2), (ex1, ey1, ex2, ey2), (lx1, ly1, lx2, ly2)):
+            self.assertGreaterEqual(x1, 0)
+            self.assertGreaterEqual(y1, 0)
+            self.assertLessEqual(x2, svg_w)
+            self.assertLessEqual(y2, svg_h)
+
+        for phase, panel in (("earlier", earlier_panel), ("later", later_panel)):
+            with self.subTest(phase=phase):
+                yang_spans = []
+                yin_spans = []
+                bar_ys = {}
+                for g in panel.findall("s:g[@data-line]", NS):
+                    line_num = int(g.attrib["data-line"])
+                    yang = g.find('s:rect[@data-bar="yang"]', NS)
+                    if yang is not None:
+                        x = float(yang.attrib["x"])
+                        w = float(yang.attrib["width"])
+                        yang_spans.append((x, x + w))
+                        bar_ys[line_num] = float(yang.attrib["y"])
+                    else:
+                        left = g.find('s:rect[@data-bar="yin-left"]', NS)
+                        right = g.find('s:rect[@data-bar="yin-right"]', NS)
+                        self.assertEqual(float(left.attrib["y"]), float(right.attrib["y"]))
+                        self.assertEqual(float(left.attrib["height"]), float(right.attrib["height"]))
+                        self.assertAlmostEqual(float(left.attrib["width"]), float(right.attrib["width"]))
+                        lx = float(left.attrib["x"])
+                        rx2 = float(right.attrib["x"]) + float(right.attrib["width"])
+                        yin_spans.append((lx, rx2))
+                        bar_ys[line_num] = float(left.attrib["y"])
+
+                self.assertTrue(yang_spans and yin_spans)
+                ref_span = yang_spans[0]
+                for span in (*yang_spans, *yin_spans):
+                    self.assertAlmostEqual(span[0], ref_span[0])
+                    self.assertAlmostEqual(span[1], ref_span[1])
+
+                upper_step = bar_ys[4] - bar_ys[5]
+                lower_step = bar_ys[2] - bar_ys[3]
+                trigram_gap = bar_ys[3] - bar_ys[4]
+                self.assertGreater(trigram_gap, upper_step)
+                self.assertGreater(trigram_gap, lower_step)
+
+    def test_annual_only_and_partial_major_periods_handling(self):
+        annual_only = tuple(p for p in self.chart.periods if p.level == 2)
+        self.assertTrue(annual_only)
+        root_annual = ET.fromstring(self._render(replace(self.chart, periods=annual_only)))
+        for phase in ("earlier", "later"):
+            panel = root_annual.find(f'.//s:g[@data-hexagram="{phase}"]', NS)
+            self.assertNotIn("虛歲", "".join(panel.itertext()))
+
+        earlier_major = tuple(p for p in self.chart.periods if p.level == 1 and p.phase == "earlier")
+        root_partial = ET.fromstring(self._render(replace(self.chart, periods=earlier_major)))
+        earlier_panel = root_partial.find('.//s:g[@data-hexagram="earlier"]', NS)
+        later_panel = root_partial.find('.//s:g[@data-hexagram="later"]', NS)
+        for p in earlier_major:
+            group = earlier_panel.find(f's:g[@data-line="{p.hexagram.yuan_tang}"]', NS)
+            self.assertIn(f"虛歲 {p.start_age}–{p.end_age}", "".join(group.itertext()))
+        self.assertNotIn("虛歲", "".join(later_panel.itertext()))
+
+    def test_diverse_calculated_charts_female_dst_fold_and_boundary_years(self):
+        from destiny_calculator import BirthPlace
+
+        taipei = get_city("臺北")
+        new_york = BirthPlace("紐約", 40.71, -74.01, "America/New_York")
+        cases = (
+            ("female_2000", BirthData(datetime(2000, 8, 16, 4, 0), taipei, "female"), "+08:00"),
+            ("leap_month_1952", BirthData(datetime(1952, 6, 29, 18, 0), taipei, "male"), "+09:00"),
+            ("ny_fold0", BirthData(datetime(2025, 11, 2, 1, 30), new_york, "female", fold=0), "-04:00"),
+            ("ny_fold1", BirthData(datetime(2025, 11, 2, 1, 30), new_york, "female", fold=1), "-05:00"),
+            ("min_year_1900", BirthData(datetime(1900, 1, 1, 0, 0), taipei, "male"), "+08:00"),
+            ("max_year_2099", BirthData(datetime(2099, 12, 31, 23, 59), taipei, "female"), "+08:00"),
+        )
+        for label, birth, expected_offset in cases:
+            with self.subTest(case=label):
+                chart = calculate_heluo(birth)
+                root = ET.fromstring(self._render(chart))
+                subtitle_text = "".join(
+                    node.text or "" for node in root.findall('s:text[@data-section="birth-subtitle"]', NS)
+                )
+                self.assertIn(expected_offset, subtitle_text)
+                self.assertIn(birth.place.timezone, subtitle_text)
+                for phase, hexagram in (
+                    ("earlier", chart.earlier_heaven),
+                    ("later", chart.later_heaven),
+                ):
+                    panel = root.find(f'.//s:g[@data-hexagram="{phase}"]', NS)
+                    self.assertEqual(panel.attrib.get("data-name"), hexagram.name)
+                    self.assertEqual(len(panel.findall("s:g[@data-line]", NS)), 6)
+                    self.assertEqual(
+                        [g.attrib["data-line"] for g in panel.findall('s:g[@data-yuan-tang="true"]', NS)],
+                        [str(hexagram.yuan_tang)],
+                    )
+                    age_matches = [g for g in panel.findall("s:g[@data-line]", NS) if "虛歲 " in "".join(g.itertext())]
+                    self.assertEqual(len(age_matches), 6)
+
+    def test_xml_escaping_across_hexagram_fields_and_xml_boundary_chars(self):
+        tricky_earlier = '乾&<1>"\'x'
+        tricky_later = '坤<2>&"y\''
+        tricky_pillar = replace(self.chart.four_pillars[0], gan_zhi="甲&<子>")
+        escaped_chart = replace(
+            self.chart,
+            four_pillars=(tricky_pillar, *self.chart.four_pillars[1:]),
+            earlier_heaven=replace(self.chart.earlier_heaven, name=tricky_earlier),
+            later_heaven=replace(self.chart.later_heaven, name=tricky_later),
+        )
+        root = ET.fromstring(self._render(escaped_chart))
+        self.assertEqual(
+            root.find('.//s:g[@data-hexagram="earlier"]', NS).attrib["data-name"],
+            tricky_earlier,
+        )
+        self.assertEqual(
+            root.find('.//s:g[@data-hexagram="later"]', NS).attrib["data-name"],
+            tricky_later,
+        )
+        desc_text = root.find("s:desc[@id='chart-description']", NS).text or ""
+        self.assertIn(tricky_earlier, desc_text)
+        self.assertIn(tricky_later, desc_text)
+        self.assertIn("甲&<子>", "".join(root.find('.//s:g[@data-pillar="year"]', NS).itertext()))
+
+        # Valid XML 1.0 edge characters (tab, CR, astral plane U+20000) must succeed.
+        valid_edge_name = "臺北\t區\r\U00020000"
+        valid_birth = replace(self.birth, place=replace(self.birth.place, name=valid_edge_name))
+        valid_root = ET.fromstring(self._render(replace(self.chart, birth=valid_birth)))
+        self.assertIn("\U00020000", "".join(valid_root.itertext()))
+
+        # Illegal XML 1.0 characters in remaining rendered fields must also be rejected.
+        for bad_char in ("\x00", "\x08", "\x0e", "\udfff"):
+            bad_cases = (
+                ("later_name", replace(self.chart, later_heaven=replace(self.chart.later_heaven, name=f"卦{bad_char}"))),
+                ("later_line_name", replace(self.chart, later_heaven=replace(self.chart.later_heaven, line_name=f"六{bad_char}"))),
+                ("earlier_upper", replace(self.chart, earlier_heaven=replace(self.chart.earlier_heaven, upper_trigram=f"乾{bad_char}"))),
+                ("later_lower", replace(self.chart, later_heaven=replace(self.chart.later_heaven, lower_trigram=f"兌{bad_char}"))),
+                ("pillar_gan_zhi", replace(self.chart, four_pillars=(replace(self.chart.four_pillars[0], gan_zhi=f"甲{bad_char}"), *self.chart.four_pillars[1:]))),
+            )
+            for label, bad_chart in bad_cases:
+                with self.subTest(bad_char=repr(bad_char), field=label):
+                    with self.assertRaisesRegex(ValueError, "unsupported by XML"):
+                        self._render(bad_chart)
+
+    def test_additional_malformed_chart_inputs_and_stdlib_only_imports(self):
+        bad_charts = [
+            ("empty_pillars", replace(self.chart, four_pillars=())),
+            ("five_pillars", replace(self.chart, four_pillars=(*self.chart.four_pillars, self.chart.four_pillars[0]))),
+            ("earlier_not_hexagram", replace(self.chart, earlier_heaven=None)),
+            ("later_not_hexagram", replace(self.chart, later_heaven="中孚")),
+            ("non_bool_int_lines", replace(self.chart, earlier_heaven=replace(self.chart.earlier_heaven, lines=(1, 0, 1, 0, 1, 0)))),
+            ("non_bool_str_lines", replace(self.chart, later_heaven=replace(self.chart.later_heaven, lines=("1",) * 6))),
+            ("later_yt_zero", replace(self.chart, later_heaven=replace(self.chart.later_heaven, yuan_tang=0))),
+            ("later_yt_seven", replace(self.chart, later_heaven=replace(self.chart.later_heaven, yuan_tang=7))),
+            ("later_yt_negative", replace(self.chart, later_heaven=replace(self.chart.later_heaven, yuan_tang=-1))),
+            ("later_yt_bool_true", replace(self.chart, later_heaven=replace(self.chart.later_heaven, yuan_tang=True))),
+            ("later_yt_bool_false", replace(self.chart, later_heaven=replace(self.chart.later_heaven, yuan_tang=False))),
+            ("later_yt_float", replace(self.chart, later_heaven=replace(self.chart.later_heaven, yuan_tang=3.0))),
+            ("later_yt_str", replace(self.chart, later_heaven=replace(self.chart.later_heaven, yuan_tang="3"))),
+        ]
+        for label, bad_chart in bad_charts:
+            with self.subTest(case=label), self.assertRaises(ValueError):
+                self._render(bad_chart)
+
+        # Verify charts_extra.py imports only Python stdlib modules and relative package modules.
+        tree = ast.parse(
+            CHARTS_EXTRA_PATH.read_text(encoding="utf-8"),
+            filename=str(CHARTS_EXTRA_PATH),
+        )
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                for alias in node.names:
+                    top = alias.name.split(".")[0]
+                    self.assertIn(top, sys.stdlib_module_names, alias.name)
+            elif isinstance(node, ast.ImportFrom):
+                if node.level == 0:
+                    top = (node.module or "").split(".")[0]
+                    self.assertIn(top, sys.stdlib_module_names, node.module)
+
 
 if __name__ == "__main__":
     unittest.main()
