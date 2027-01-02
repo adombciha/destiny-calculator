@@ -6,6 +6,7 @@
 
 ### Added
 
+- 在 `src/destiny_calculator/charts_extra.py` 新增 `render_jyotish_svg(chart, *, division="d1")` 並由 `destiny_calculator` 匯出。它用傳統南印度 4×4 固定星座方盤繪製印度占星的 D1／D9／D10 分盤，標示 Lagna 雙斜線、同宮多星雙欄排版、動態高度與中央摘要（分盤、上升、歲差、月宿、宿主與版本），版面版本為 `jyotish-svg-v1`；不改動 `jyotish.py` 的計算規則與 JSON 匯出格式，也不接入網頁下載按鈕（#56 第二步）。
 - 新增純標準庫的獨立 SVG 渲染模組 `src/destiny_calculator/charts_extra.py`，內含共用的 XML 檢查、換行與典藏版面輔助函式，以及 `render_heluo_svg(chart)`，並由 `destiny_calculator` 匯出。`render_heluo_svg()` 會繪製河洛理數的四柱干支、天地數、先天與後天六爻卦象（由下而上初爻至上爻、陰陽爻條、元堂標示與主層虛歲區間），版面版本為 `heluo-svg-v1`，不匯入 `bazi`、`izthon`、`swisseph`、`streamlit` 或 `charts.py`，也不改動既有介面與匯出 JSON 格式（#56 第一步）。
 - 新增專案層級的 **Apache License 2.0**（`LICENSE`），於 `pyproject.toml` 宣告 `license = "Apache-2.0"` 與 `license-files = ["LICENSE"]`，並在 `README.md` 補充程式碼與第三方資料／選配相依套件的授權說明。
 

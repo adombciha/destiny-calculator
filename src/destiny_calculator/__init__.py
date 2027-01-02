@@ -7,7 +7,7 @@ from .calendar_rules import AmbiguousTimeError, NonexistentTimeError, resolve_lo
 from .chenggu import ChengguChart, calculate_chenggu
 from .models import BirthData, BirthPlace
 from .charts import render_bazi_svg, render_ziwei_svg, render_western_svg
-from .charts_extra import render_heluo_svg
+from .charts_extra import render_heluo_svg, render_jyotish_svg
 from .export import export_chart_json, export_report_json
 from .heluo import HeluoChart, calculate_heluo
 from .jyotish import JyotishChart, calculate_jyotish
@@ -69,6 +69,7 @@ __all__ = [
     "timing_window",
     "render_bazi_svg",
     "render_heluo_svg",
+    "render_jyotish_svg",
     "render_ziwei_svg",
     "render_western_svg",
 ]
