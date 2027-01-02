@@ -1,6 +1,7 @@
 """Unit tests for standalone extra-system archival SVG renderers."""
 
 import ast
+import importlib.util
 import json
 import os
 import subprocess
@@ -9,21 +10,111 @@ import textwrap
 import unittest
 from dataclasses import replace
 from datetime import datetime
+from math import nextafter
 from pathlib import Path
 from xml.etree import ElementTree as ET
 
 import destiny_calculator
-from destiny_calculator import BirthData, calculate_heluo, get_city
+from destiny_calculator import BirthData, BirthPlace, calculate_heluo, get_city
 from destiny_calculator.heluo import HeluoHexagram
+from destiny_calculator.jyotish import (
+    JyotishChart,
+    JyotishPlacement,
+    Nakshatra,
+    _moon_nakshatra,
+    _placements,
+    calculate_jyotish,
+)
 
 NS = {"s": "http://www.w3.org/2000/svg"}
 ROOT = Path(__file__).resolve().parents[1]
 SRC = ROOT / "src"
 CHARTS_EXTRA_PATH = SRC / "destiny_calculator" / "charts_extra.py"
+EPHEMERIS = ROOT / "data" / "ephemeris"
+HAS_EPHEMERIS = importlib.util.find_spec("swisseph") is not None and all(
+    (EPHEMERIS / name).is_file() for name in ("sepl_18.se1", "semo_18.se1")
+)
 
 PAPER = "#f8f6f0"
 INK = "#17262a"
 AMBER = "#855617"
+AMBER_TINT = "#fbf0df"
+
+JYOTISH_SIGNS_CLOCKWISE = (
+    ("Pisces", 0, 0),
+    ("Aries", 1, 0),
+    ("Taurus", 2, 0),
+    ("Gemini", 3, 0),
+    ("Cancer", 3, 1),
+    ("Leo", 3, 2),
+    ("Virgo", 3, 3),
+    ("Libra", 2, 3),
+    ("Scorpio", 1, 3),
+    ("Sagittarius", 0, 3),
+    ("Capricorn", 0, 2),
+    ("Aquarius", 0, 1),
+)
+JYOTISH_SIGN_ORDER = (
+    "Aries", "Taurus", "Gemini", "Cancer", "Leo", "Virgo",
+    "Libra", "Scorpio", "Sagittarius", "Capricorn", "Aquarius", "Pisces",
+)
+GREENWICH_2000_POSITIONS = {
+    "Lagna": 0.4223994021,
+    "Sun": 256.5157004022,
+    "Moon": 199.4705781394,
+    "Mars": 304.1100832611,
+    "Mercury": 248.0360609430,
+    "Jupiter": 1.3998655036,
+    "Venus": 217.7125708700,
+    "Saturn": 16.5424409095,
+    "Rahu": 101.1874233528,
+    "Ketu": 281.1874233528,
+}
+
+
+def _make_jyotish_chart(
+    positions: dict[str, float] | None = None,
+    *,
+    birth: BirthData | None = None,
+    ayanamsha_degrees: float = 23.8570923539,
+    engine_version: str = "test-engine-1.0",
+    swiss_ephemeris_version: str = "2.10.03",
+    ephemeris_revision: str = "ad0935c2993405b57db161240e0af7e451840efd",
+    rule_version: str = "jyotish-v1",
+) -> JyotishChart:
+    pos = GREENWICH_2000_POSITIONS if positions is None else positions
+    b = (
+        BirthData(
+            datetime(2000, 1, 1, 12),
+            BirthPlace("Greenwich", 51.4779, 0.0, "UTC"),
+            "female",
+        )
+        if birth is None
+        else birth
+    )
+    return JyotishChart(
+        birth=b,
+        d1=_placements(pos, 1),
+        d9=_placements(pos, 9),
+        d10=_placements(pos, 10),
+        moon_nakshatra=_moon_nakshatra(pos["Moon"]),
+        periods=(),
+        ayanamsha_degrees=ayanamsha_degrees,
+        engine_version=engine_version,
+        swiss_ephemeris_version=swiss_ephemeris_version,
+        ephemeris_revision=ephemeris_revision,
+        ephemeris_files=(),
+        rule_version=rule_version,
+    )
+
+
+def _rect_bounds(rect: ET.Element) -> tuple[float, float, float, float]:
+    x, y = float(rect.attrib["x"]), float(rect.attrib["y"])
+    return x, y, x + float(rect.attrib["width"]), y + float(rect.attrib["height"])
+
+
+def _rects_overlap(a: tuple[float, float, float, float], b: tuple[float, float, float, float]) -> bool:
+    return a[0] < b[2] and b[0] < a[2] and a[1] < b[3] and b[1] < a[3]
 
 MINIMAL_ENV_CHILD = textwrap.dedent('''
     import importlib.abc, json, socket, sys
@@ -48,13 +139,57 @@ MINIMAL_ENV_CHILD = textwrap.dedent('''
     socket.socket.sendto = no_network
     socket.getaddrinfo = no_network
 
-    from destiny_calculator import BirthData, calculate_heluo, get_city, render_heluo_svg
+    from destiny_calculator import (
+        BirthData,
+        BirthPlace,
+        calculate_heluo,
+        get_city,
+        render_heluo_svg,
+        render_jyotish_svg,
+    )
+    from destiny_calculator.jyotish import JyotishChart, _moon_nakshatra, _placements
 
     birth = BirthData(datetime(1984, 3, 27, 8), get_city("臺北"), "male")
     svg = render_heluo_svg(calculate_heluo(birth))
     root = ElementTree.fromstring(svg)
+
+    jyotish_birth = BirthData(
+        datetime(2000, 1, 1, 12),
+        BirthPlace("Greenwich", 51.4779, 0.0, "UTC"),
+        "female",
+    )
+    positions = {
+        "Lagna": 0.4223994021,
+        "Sun": 256.5157004022,
+        "Moon": 199.4705781394,
+        "Mars": 304.1100832611,
+        "Mercury": 248.0360609430,
+        "Jupiter": 1.3998655036,
+        "Venus": 217.7125708700,
+        "Saturn": 16.5424409095,
+        "Rahu": 101.1874233528,
+        "Ketu": 281.1874233528,
+    }
+    jyotish_chart = JyotishChart(
+        birth=jyotish_birth,
+        d1=_placements(positions, 1),
+        d9=_placements(positions, 9),
+        d10=_placements(positions, 10),
+        moon_nakshatra=_moon_nakshatra(positions["Moon"]),
+        periods=(),
+        ayanamsha_degrees=23.8570923539,
+        engine_version="test-engine",
+        swiss_ephemeris_version="2.10.03",
+        ephemeris_revision="ad0935c2993405b57db161240e0af7e451840efd",
+        ephemeris_files=(),
+    )
+    jyotish_tags = [
+        ElementTree.fromstring(render_jyotish_svg(jyotish_chart, division=div)).tag
+        for div in ("d1", "d9", "d10")
+    ]
     print(json.dumps({
         "tag": root.tag,
+        "jyotish_tags": jyotish_tags,
         "blocked_loaded": sorted(
             m for m in sys.modules if m.partition(".")[0] in BLOCKED
         ),
@@ -362,6 +497,9 @@ class HeluoSvgTests(unittest.TestCase):
         self.assertEqual(proc.returncode, 0, proc.stderr)
         out = json.loads(proc.stdout.strip().splitlines()[-1])
         self.assertTrue(out["tag"].endswith("svg"), out["tag"])
+        self.assertEqual(len(out["jyotish_tags"]), 3)
+        for tag in out["jyotish_tags"]:
+            self.assertTrue(tag.endswith("svg"), tag)
         self.assertEqual(out["blocked_loaded"], [])
 
     def test_all_line_names_all_major_ages_and_panel_metadata(self):
@@ -604,6 +742,426 @@ class HeluoSvgTests(unittest.TestCase):
                 if node.level == 0:
                     top = (node.module or "").split(".")[0]
                     self.assertIn(top, sys.stdlib_module_names, node.module)
+
+
+class JyotishSvgTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.chart = _make_jyotish_chart()
+
+    def _render(self, chart, **kwargs):
+        from destiny_calculator import render_jyotish_svg
+
+        return render_jyotish_svg(chart, **kwargs)
+
+    def test_south_indian_fixed_geometry_opposite_signs_and_divisions(self):
+        expected_coords = {sign: (col, row) for sign, col, row in JYOTISH_SIGNS_CLOCKWISE}
+        for sign1, sign2 in (
+            ("Pisces", "Virgo"),
+            ("Aries", "Libra"),
+            ("Taurus", "Scorpio"),
+            ("Gemini", "Sagittarius"),
+            ("Cancer", "Capricorn"),
+            ("Leo", "Aquarius"),
+        ):
+            c1, r1 = expected_coords[sign1]
+            c2, r2 = expected_coords[sign2]
+            self.assertEqual((c1 + c2, r1 + r2), (3, 3))
+
+        division_calls = (
+            ("d1", {}, "D1 本命盤"),
+            ("d9", {"division": "d9"}, "D9 九分盤"),
+            ("d10", {"division": "d10"}, "D10 十分盤"),
+        )
+        for division, kwargs, expected_title in division_calls:
+            with self.subTest(division=division):
+                raw = self._render(self.chart, **kwargs)
+                root = ET.fromstring(raw)
+                width, height = root.attrib["width"], root.attrib["height"]
+                self.assertEqual(root.attrib.get("role"), "img")
+                self.assertEqual(root.attrib.get("aria-labelledby"), "chart-title chart-description")
+                self.assertIsNotNone(root.find("s:title[@id='chart-title']", NS))
+                self.assertIsNotNone(root.find("s:desc[@id='chart-description']", NS))
+                self.assertEqual(root.attrib.get("viewBox"), f"0 0 {width} {height}")
+                self.assertEqual(root.find("s:rect", NS).attrib.get("fill"), PAPER)
+
+                placements = getattr(self.chart, division)
+                lagna = next(p for p in placements if p.body == "Lagna")
+                lagna_idx = JYOTISH_SIGN_ORDER.index(lagna.sign)
+
+                center = root.find('.//s:g[@data-section="center-summary"]', NS)
+                self.assertIsNotNone(center)
+                center_box = _rect_bounds(center.find("s:rect", NS))
+
+                cells = root.findall("s:g[@data-sign]", NS)
+                self.assertEqual(len(cells), 12)
+                cell_boxes = {}
+                lagna_cells = []
+                total_bodies = 0
+                cell_w = cell_h = grid_x = grid_top = None
+                for cell in cells:
+                    sign = cell.attrib["data-sign"]
+                    col = int(cell.attrib["data-col"])
+                    row = int(cell.attrib["data-row"])
+                    house = int(cell.attrib["data-house"])
+                    self.assertEqual((col, row), expected_coords[sign])
+                    expected_house = (JYOTISH_SIGN_ORDER.index(sign) - lagna_idx) % 12 + 1
+                    self.assertEqual(house, expected_house)
+
+                    outer = cell.find("s:rect", NS)
+                    box = _rect_bounds(outer)
+                    cell_boxes[sign] = box
+                    if cell_w is None:
+                        cell_w = box[2] - box[0]
+                        cell_h = box[3] - box[1]
+                    if (col, row) == (0, 0):
+                        grid_x, grid_top = box[0], box[1]
+
+                    self.assertFalse(_rects_overlap(box, center_box))
+
+                    header_rect = cell.findall("s:rect", NS)[1]
+                    marks = cell.findall("s:line[@data-lagna-mark]", NS)
+                    if sign == lagna.sign:
+                        lagna_cells.append(sign)
+                        self.assertEqual(cell.attrib.get("data-lagna"), "true")
+                        self.assertEqual(house, 1)
+                        self.assertEqual(header_rect.attrib.get("fill"), AMBER_TINT)
+                        self.assertEqual(
+                            sorted(m.attrib["data-lagna-mark"] for m in marks),
+                            ["diagonal-1", "diagonal-2"],
+                        )
+                    else:
+                        self.assertEqual(cell.attrib.get("data-lagna"), "false")
+                        self.assertEqual(marks, [])
+
+                    body_nodes = cell.findall("s:g[@data-body]", NS)
+                    total_bodies += len(body_nodes)
+                    for bnode in body_nodes:
+                        self.assertEqual(bnode.attrib["data-sign"], sign)
+                        self.assertEqual(int(bnode.attrib["data-house"]), expected_house)
+
+                self.assertEqual(lagna_cells, [lagna.sign])
+                self.assertEqual(total_bodies, len(placements))
+                for sign, box in cell_boxes.items():
+                    col, row = expected_coords[sign]
+                    self.assertAlmostEqual(box[0], grid_x + col * cell_w)
+                    self.assertAlmostEqual(box[1], grid_top + row * cell_h)
+                box_list = list(cell_boxes.values())
+                for i in range(len(box_list)):
+                    for j in range(i + 1, len(box_list)):
+                        self.assertFalse(_rects_overlap(box_list[i], box_list[j]))
+
+                for p in placements:
+                    cell = root.find(f'.//s:g[@data-sign="{p.sign}"]', NS)
+                    bnode = cell.find(f's:g[@data-body="{p.body}"]', NS)
+                    self.assertIsNotNone(bnode, (division, p.body, p.sign))
+                    self.assertEqual(int(bnode.attrib["data-house"]), p.house)
+                    card_text = "".join(bnode.itertext())
+                    if division == "d1":
+                        self.assertIn("°", card_text)
+                        self.assertIn("′", card_text)
+                    else:
+                        self.assertNotIn("°", card_text)
+                        self.assertNotIn("′", card_text)
+
+                if division == "d1":
+                    self.assertIn(
+                        "00°25′",
+                        "".join(root.find('.//s:g[@data-body="Lagna"]', NS).itertext()),
+                    )
+                    self.assertIn(
+                        "16°31′",
+                        "".join(root.find('.//s:g[@data-body="Sun"]', NS).itertext()),
+                    )
+
+                center_text = "".join(center.itertext())
+                for token in (
+                    expected_title,
+                    lagna.sign,
+                    "23.8571°",
+                    "Swati",
+                    "第 4 足",
+                    "羅喉",
+                    "51.4779",
+                    "0.0",
+                    self.chart.engine_version,
+                    self.chart.swiss_ephemeris_version,
+                    self.chart.ephemeris_revision,
+                ):
+                    self.assertIn(token, center_text)
+                all_text = "".join(root.itertext())
+                self.assertIn("規則 jyotish-v1", all_text)
+                self.assertIn("版面 jyotish-svg-v1", all_text)
+
+        # Verify house rotation for different Lagna signs.
+        for lagna_sign, lagna_lon in (("Capricorn", 275.0), ("Scorpio", 215.0), ("Pisces", 345.0)):
+            with self.subTest(lagna_sign=lagna_sign):
+                rotated = _make_jyotish_chart({**GREENWICH_2000_POSITIONS, "Lagna": lagna_lon})
+                root = ET.fromstring(self._render(rotated))
+                lagna_idx = JYOTISH_SIGN_ORDER.index(lagna_sign)
+                for cell in root.findall("s:g[@data-sign]", NS):
+                    sign = cell.attrib["data-sign"]
+                    expected_house = (JYOTISH_SIGN_ORDER.index(sign) - lagna_idx) % 12 + 1
+                    self.assertEqual(int(cell.attrib["data-house"]), expected_house)
+                    self.assertEqual(cell.attrib["data-lagna"], "true" if sign == lagna_sign else "false")
+
+    def test_same_house_multi_planet_stacking_and_dynamic_height(self):
+        def assert_geometry(svg_text: str, *, expect_sign: str, expected_count: int):
+            root = ET.fromstring(svg_text)
+            width, height = float(root.attrib["width"]), float(root.attrib["height"])
+            for rect in root.findall(".//s:rect", NS):
+                x1, y1, x2, y2 = _rect_bounds(rect)
+                self.assertGreaterEqual(x1, 0)
+                self.assertGreaterEqual(y1, 0)
+                self.assertLessEqual(x2, width)
+                self.assertLessEqual(y2, height)
+            for text in root.findall(".//s:text", NS):
+                x, y = float(text.attrib["x"]), float(text.attrib["y"])
+                self.assertGreaterEqual(x, 0)
+                self.assertLessEqual(x, width)
+                self.assertGreaterEqual(y, 0)
+                self.assertLessEqual(y, height)
+
+            cell = root.find(f'.//s:g[@data-sign="{expect_sign}"]', NS)
+            cx1, cy1, cx2, cy2 = _rect_bounds(cell.find("s:rect", NS))
+            body_groups = cell.findall("s:g[@data-body]", NS)
+            self.assertEqual(len(body_groups), expected_count)
+            self.assertEqual(body_groups[0].attrib["data-body"], "Lagna")
+
+            card_boxes = []
+            for bg in body_groups:
+                rect = bg.find("s:rect", NS)
+                bx1, by1, bx2, by2 = _rect_bounds(rect)
+                self.assertGreater(bx1, cx1)
+                self.assertLess(bx2, cx2)
+                self.assertGreaterEqual(by1, cy1 + 40)
+                self.assertLessEqual(by2, cy2)
+                card_boxes.append((bx1, by1, bx2, by2))
+                for t in bg.findall("s:text", NS):
+                    tx, ty = float(t.attrib["x"]), float(t.attrib["y"])
+                    self.assertGreaterEqual(tx, bx1)
+                    self.assertLessEqual(tx, bx2)
+                    self.assertGreaterEqual(ty, cy1 + 40)
+                    self.assertLessEqual(ty, cy2)
+
+            for i in range(len(card_boxes)):
+                for j in range(i + 1, len(card_boxes)):
+                    self.assertFalse(_rects_overlap(card_boxes[i], card_boxes[j]))
+            return root, card_boxes
+
+        base_bodies = ("Sun", "Moon", "Mars", "Mercury", "Jupiter", "Venus", "Saturn", "Rahu", "Ketu")
+        baseline_h = float(ET.fromstring(self._render(self.chart)).attrib["height"])
+
+        # 4 planets (single column), 5 planets (two columns), 7 planets, 10 planets (Lagna last in tuple).
+        for count in (4, 5, 7, 10):
+            with self.subTest(count=count):
+                others = base_bodies[: count - 1]
+                # Put Lagna last to verify it is still sorted first in the cell.
+                d1 = tuple(
+                    JyotishPlacement(body, "Aries", 1, 5.0 + i)
+                    for i, body in enumerate(others)
+                ) + (JyotishPlacement("Lagna", "Aries", 1, 1.5),)
+                d9 = tuple(
+                    JyotishPlacement(body, "Aries", 1, None)
+                    for body in others
+                ) + (JyotishPlacement("Lagna", "Aries", 1, None),)
+                chart = replace(self.chart, d1=d1, d9=d9)
+                _, boxes_d1 = assert_geometry(
+                    self._render(chart, division="d1"), expect_sign="Aries", expected_count=count
+                )
+                assert_geometry(
+                    self._render(chart, division="d9"), expect_sign="Aries", expected_count=count
+                )
+                distinct_xs = {round(b[0], 1) for b in boxes_d1}
+                if count <= 4:
+                    self.assertEqual(len(distinct_xs), 1)
+                else:
+                    self.assertEqual(len(distinct_xs), 2)
+
+        # 12 synthetic bodies in one sign trigger dynamic cell_h growth.
+        twelve = tuple(
+            JyotishPlacement(f"Extra{i}", "Aries", 1, float(i))
+            for i in range(11)
+        ) + (JyotishPlacement("Lagna", "Aries", 1, 0.5),)
+        chart12 = replace(self.chart, d1=twelve)
+        root12, _ = assert_geometry(
+            self._render(chart12, division="d1"), expect_sign="Aries", expected_count=12
+        )
+        self.assertGreater(float(root12.attrib["height"]), baseline_h)
+
+    def test_degree_formatting_boundaries(self):
+        boundary_pos = {
+            **GREENWICH_2000_POSITIONS,
+            "Lagna": 0.0,
+            "Sun": nextafter(30.0, 0.0),
+            "Moon": 30.0,
+            "Mars": nextafter(360.0, 0.0),
+        }
+        chart = _make_jyotish_chart(boundary_pos)
+        root = ET.fromstring(self._render(chart, division="d1"))
+        expected = {
+            "Lagna": "00°00′",
+            "Sun": "29°59′",
+            "Moon": "00°00′",
+            "Mars": "29°59′",
+        }
+        for body, deg_text in expected.items():
+            with self.subTest(body=body):
+                text = "".join(root.find(f'.//s:g[@data-body="{body}"]', NS).itertext())
+                self.assertIn(deg_text, text)
+                self.assertNotIn("30°00′", text)
+
+    def test_xml_escaping_wrapping_and_illegal_characters(self):
+        special = 'A&B <印度> "占星" \'test\''
+        escaped_chart = replace(
+            self.chart,
+            birth=replace(self.chart.birth, place=replace(self.chart.birth.place, name=special)),
+            moon_nakshatra=replace(self.chart.moon_nakshatra, name=special),
+            ephemeris_revision=special,
+            rule_version=special,
+        )
+        raw = self._render(escaped_chart)
+        self.assertIn("&amp;", raw)
+        self.assertIn("&lt;印度&gt;", raw)
+        root = ET.fromstring(raw)
+        all_text = "".join(root.itertext())
+        self.assertIn(special, all_text)
+
+        # Long and multiline place.name wrap above grid_top; long revision/nakshatra stay in center box.
+        baseline_h = float(ET.fromstring(self._render(self.chart)).attrib["height"])
+        for place_name in ("臺" * 60 + "9" * 60, "第一行\n第二行"):
+            with self.subTest(place_len=len(place_name), multiline="\n" in place_name):
+                wrapped_chart = replace(
+                    self.chart,
+                    birth=replace(self.chart.birth, place=replace(self.chart.birth.place, name=place_name)),
+                    ephemeris_revision="r" * 220,
+                    moon_nakshatra=replace(self.chart.moon_nakshatra, name="宿" * 40),
+                )
+                wroot = ET.fromstring(self._render(wrapped_chart))
+                pisces_box = _rect_bounds(wroot.find('.//s:g[@data-sign="Pisces"]/s:rect', NS))
+                grid_top = pisces_box[1]
+                sub_lines = wroot.findall('s:text[@data-section="birth-subtitle"]', NS)
+                self.assertGreaterEqual(len(sub_lines), 2)
+                for node in sub_lines:
+                    self.assertLess(float(node.attrib["y"]), grid_top)
+
+                center = wroot.find('.//s:g[@data-section="center-summary"]', NS)
+                cx1, cy1, cx2, cy2 = _rect_bounds(center.find("s:rect", NS))
+                for t in center.findall(".//s:text", NS):
+                    tx, ty = float(t.attrib["x"]), float(t.attrib["y"])
+                    self.assertGreaterEqual(tx, cx1)
+                    self.assertLessEqual(tx, cx2)
+                    self.assertGreaterEqual(ty, cy1)
+                    self.assertLessEqual(ty, cy2)
+                self.assertGreater(float(wroot.attrib["height"]), baseline_h)
+
+        # Illegal XML 1.0 characters in every rendered string field must fail fast.
+        for bad_char in ("\x00", "\x0b", "\x0c", "\x1f", "\ud800", "\ufffe", "\uffff"):
+            bad_cases = (
+                ("place", replace(self.chart, birth=replace(self.chart.birth, place=replace(self.chart.birth.place, name=f"a{bad_char}b")))),
+                ("nakshatra_name", replace(self.chart, moon_nakshatra=replace(self.chart.moon_nakshatra, name=f"a{bad_char}b"))),
+                ("nakshatra_lord", replace(self.chart, moon_nakshatra=replace(self.chart.moon_nakshatra, lord=f"a{bad_char}b"))),
+                ("rule_version", replace(self.chart, rule_version=f"v{bad_char}")),
+                ("engine_version", replace(self.chart, engine_version=f"e{bad_char}")),
+                ("swiss_ephemeris_version", replace(self.chart, swiss_ephemeris_version=f"s{bad_char}")),
+                ("ephemeris_revision", replace(self.chart, ephemeris_revision=f"r{bad_char}")),
+                (
+                    "placement_body",
+                    replace(
+                        self.chart,
+                        d1=(self.chart.d1[0], replace(self.chart.d1[1], body=f"Sun{bad_char}"), *self.chart.d1[2:]),
+                    ),
+                ),
+            )
+            for label, bad_chart in bad_cases:
+                with self.subTest(bad_char=repr(bad_char), field=label):
+                    with self.assertRaisesRegex(ValueError, "unsupported by XML"):
+                        self._render(bad_chart)
+
+    def test_invalid_inputs_exports_and_determinism(self):
+        from destiny_calculator import charts_extra, render_jyotish_svg
+
+        self.assertIs(destiny_calculator.render_jyotish_svg, charts_extra.render_jyotish_svg)
+        self.assertIn("render_jyotish_svg", destiny_calculator.__all__)
+
+        for bad in (None, "jyotish", object()):
+            with self.subTest(bad_chart=bad), self.assertRaises(ValueError):
+                render_jyotish_svg(bad)
+
+        for bad_div in ("d2", "D1", "", 1, None, []):
+            with self.subTest(bad_div=bad_div), self.assertRaises(ValueError):
+                render_jyotish_svg(self.chart, division=bad_div)
+
+        bad_charts = [
+            ("birth_none", replace(self.chart, birth=None)),
+            ("empty_d1", replace(self.chart, d1=())),
+            ("missing_lagna", replace(self.chart, d1=tuple(p for p in self.chart.d1 if p.body != "Lagna"))),
+            ("duplicate_lagna", replace(self.chart, d1=(*self.chart.d1, JyotishPlacement("Lagna", "Aries", 1, 1.0)))),
+            ("duplicate_body", replace(self.chart, d1=(*self.chart.d1, JyotishPlacement("Sun", "Sagittarius", 9, 250.0)))),
+            ("unknown_sign", replace(self.chart, d1=(replace(self.chart.d1[0], sign="Ophiuchus"), *self.chart.d1[1:]))),
+            ("house_zero", replace(self.chart, d1=(self.chart.d1[0], replace(self.chart.d1[1], house=0), *self.chart.d1[2:]))),
+            ("house_13", replace(self.chart, d1=(self.chart.d1[0], replace(self.chart.d1[1], house=13), *self.chart.d1[2:]))),
+            ("house_bool", replace(self.chart, d1=(self.chart.d1[0], replace(self.chart.d1[1], house=True), *self.chart.d1[2:]))),
+            ("lagna_house_not_1", replace(self.chart, d1=(replace(self.chart.d1[0], house=2), *self.chart.d1[1:]))),
+            ("house_mismatch", replace(self.chart, d1=(self.chart.d1[0], replace(self.chart.d1[1], house=1), *self.chart.d1[2:]))),
+            ("lon_nan", replace(self.chart, d1=(replace(self.chart.d1[0], longitude=float("nan")), *self.chart.d1[1:]))),
+            ("lon_inf", replace(self.chart, d1=(replace(self.chart.d1[0], longitude=float("inf")), *self.chart.d1[1:]))),
+            ("lon_neg", replace(self.chart, d1=(replace(self.chart.d1[0], longitude=-0.1), *self.chart.d1[1:]))),
+            ("lon_360", replace(self.chart, d1=(replace(self.chart.d1[0], longitude=360.0), *self.chart.d1[1:]))),
+            ("lon_bool", replace(self.chart, d1=(replace(self.chart.d1[0], longitude=True), *self.chart.d1[1:]))),
+            ("ayanamsha_nan", replace(self.chart, ayanamsha_degrees=float("nan"))),
+            ("ayanamsha_inf", replace(self.chart, ayanamsha_degrees=float("inf"))),
+            ("ayanamsha_bool", replace(self.chart, ayanamsha_degrees=True)),
+            ("nakshatra_wrong_type", replace(self.chart, moon_nakshatra="Swati")),
+            ("nakshatra_pada_0", replace(self.chart, moon_nakshatra=Nakshatra("Swati", 0, "Rahu", 15))),
+            ("nakshatra_pada_5", replace(self.chart, moon_nakshatra=Nakshatra("Swati", 5, "Rahu", 15))),
+            ("nakshatra_pada_bool", replace(self.chart, moon_nakshatra=Nakshatra("Swati", True, "Rahu", 15))),
+            ("nakshatra_index_0", replace(self.chart, moon_nakshatra=Nakshatra("Swati", 4, "Rahu", 0))),
+            ("nakshatra_index_28", replace(self.chart, moon_nakshatra=Nakshatra("Swati", 4, "Rahu", 28))),
+            ("nakshatra_index_bool", replace(self.chart, moon_nakshatra=Nakshatra("Swati", 4, "Rahu", True))),
+            ("nakshatra_empty_name", replace(self.chart, moon_nakshatra=Nakshatra("", 4, "Rahu", 15))),
+            ("nakshatra_empty_lord", replace(self.chart, moon_nakshatra=Nakshatra("Swati", 4, "", 15))),
+        ]
+        for label, bad_chart in bad_charts:
+            with self.subTest(case=label), self.assertRaises(ValueError):
+                render_jyotish_svg(bad_chart)
+
+        snapshot = self.chart
+        first = render_jyotish_svg(self.chart)
+        second = render_jyotish_svg(self.chart)
+        self.assertEqual(first, second)
+        self.assertEqual(self.chart, snapshot)
+
+
+@unittest.skipUnless(
+    HAS_EPHEMERIS, "Install the western extra and pinned ephemeris data."
+)
+class JyotishSvgEphemerisTests(unittest.TestCase):
+    def test_calculated_jyotish_charts_render_all_divisions(self):
+        from destiny_calculator import render_jyotish_svg
+
+        cases = (
+            BirthData(datetime(2000, 1, 1, 12), BirthPlace("Greenwich", 51.4779, 0.0, "UTC"), "female"),
+            BirthData(datetime(2000, 8, 16, 4), get_city("臺北"), "female"),
+        )
+        for birth in cases:
+            chart = calculate_jyotish(birth, ephemeris_path=EPHEMERIS)
+            for division in ("d1", "d9", "d10"):
+                with self.subTest(place=birth.place.name, division=division):
+                    root = ET.fromstring(render_jyotish_svg(chart, division=division))
+                    placements = getattr(chart, division)
+                    lagna = next(p for p in placements if p.body == "Lagna")
+                    lagna_cells = root.findall('.//s:g[@data-lagna="true"]', NS)
+                    self.assertEqual(len(lagna_cells), 1)
+                    self.assertEqual(lagna_cells[0].attrib["data-sign"], lagna.sign)
+                    for p in placements:
+                        bnode = root.find(f'.//s:g[@data-sign="{p.sign}"]/s:g[@data-body="{p.body}"]', NS)
+                        self.assertIsNotNone(bnode)
+                        self.assertEqual(int(bnode.attrib["data-house"]), p.house)
+                    center_text = "".join(root.find('.//s:g[@data-section="center-summary"]', NS).itertext())
+                    self.assertIn(chart.moon_nakshatra.name, center_text)
+                    self.assertIn(f"第 {chart.moon_nakshatra.pada} 足", center_text)
+                    self.assertIn(f"{chart.ayanamsha_degrees:.4f}°", center_text)
 
 
 if __name__ == "__main__":
