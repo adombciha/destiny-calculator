@@ -6,6 +6,7 @@
 
 ### Added
 
+- 新增純標準庫的獨立 SVG 渲染模組 `src/destiny_calculator/charts_extra.py`，內含共用的 XML 檢查、換行與典藏版面輔助函式，以及 `render_heluo_svg(chart)`，並由 `destiny_calculator` 匯出。`render_heluo_svg()` 會繪製河洛理數的四柱干支、天地數、先天與後天六爻卦象（由下而上初爻至上爻、陰陽爻條、元堂標示與主層虛歲區間），版面版本為 `heluo-svg-v1`，不匯入 `bazi`、`izthon`、`swisseph`、`streamlit` 或 `charts.py`，也不改動既有介面與匯出 JSON 格式（#56 第一步）。
 - 新增專案層級的 **Apache License 2.0**（`LICENSE`），於 `pyproject.toml` 宣告 `license = "Apache-2.0"` 與 `license-files = ["LICENSE"]`，並在 `README.md` 補充程式碼與第三方資料／選配相依套件的授權說明。
 
 - 「出生時辰對照」新增「西洋上升星座」欄，列出每個時段起點至終點的回歸黃道 Placidus 上升星座（同星座顯示單一星座，跨星座顯示「雙子 → 巨蟹」）。`western.py` 抽出 `_placidus_houses()` 並新增 `placidus_ascendant_signs()`；`birth_hours.compare_birth_hours()` 新增選用參數 `ephemeris_path`，在單一星曆連線內批次計算去重後的起訖時刻並處理夏令時間跳過／重複與 2099-12-31 晚子跨年邊界。缺少 `swisseph`／星曆檔或高緯度宮位無解時，只有該欄顯示「無法計算」，不影響四柱、紫微、河洛與稱骨；`nonexistent` 列顯示「—」。不改動匯出 JSON 格式（#47 第二部分）。
